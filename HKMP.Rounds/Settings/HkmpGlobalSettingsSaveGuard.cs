@@ -85,7 +85,7 @@ namespace HKMP.Rounds.Server
                 _modSettingsType);
 
             DynamicMethod dynamicMethod = new DynamicMethod(
-                "HKMPRounds_OnSaveGlobalHook",
+                "HKMP.Rounds_OnSaveGlobalHook",
                 _modSettingsType,
                 new[] { originalDelegateType, _hkmpModType },
                 typeof(HkmpGlobalSettingsSaveGuard).Module,

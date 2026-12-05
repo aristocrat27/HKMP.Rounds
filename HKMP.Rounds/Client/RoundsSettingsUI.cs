@@ -28,7 +28,7 @@ namespace HKMP.Rounds.Client
         private static readonly Color AccentTextColor = new Color(0.96f, 0.84f, 0.59f, 1f);
 
         private const string HelpRepositoryRawBaseUrl =
-            "https://raw.githubusercontent.com/aristocrat27/HKMP.Rounds/main/";
+            "https://raw.githubusercontent.com/aristocrat27/HKMP.Rounds/main/HKMP.Rounds/";
         private const string HelpReadmeUrl = HelpRepositoryRawBaseUrl + "README.md";
 
         private enum FrameDecorationKind
@@ -599,7 +599,7 @@ namespace HKMP.Rounds.Client
             }
 
             SetupScrollableContent(buttonsPanel);
-            _closeButton = CreateButton(panel, "RoundsCloseButton", "CLOSE", Hide, 15);
+            _closeButton = CreateButton(panel, "RoundsCloseButton", "Close", Hide, 15);
             SetAnchored(
                 _closeButton.GetComponent<RectTransform>(),
                 new Vector2(1f, 0f),
@@ -750,7 +750,7 @@ namespace HKMP.Rounds.Client
             buttonsRect.offsetMax = new Vector2(-18f, -115f);
             SetupScrollableContent(buttons.transform);
 
-            _closeButton = CreateButton(panelRect, "BeginButton", "CLOSE", Hide, 15);
+            _closeButton = CreateButton(panelRect, "BeginButton", "Close", Hide, 15);
             SetAnchored(
                 _closeButton.GetComponent<RectTransform>(),
                 new Vector2(1f, 0f),
@@ -984,7 +984,7 @@ namespace HKMP.Rounds.Client
                 new Vector2(0f, 36f));
             _helpTitle.alignment = TextAnchor.MiddleLeft;
 
-            Button close = CreateButton(_helpRoot.transform, "RoundsHelpClose", "CLOSE", ToggleHelp, 12);
+            Button close = CreateButton(_helpRoot.transform, "RoundsHelpClose", "Close", ToggleHelp, 12);
             SetAnchored(
                 close.GetComponent<RectTransform>(),
                 new Vector2(1f, 1f),
