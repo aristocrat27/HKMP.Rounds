@@ -8,18 +8,18 @@ namespace HKMP.Rounds.Server
     internal sealed class PvpModeServerSettings
     {
         private readonly IServerApi _serverApi;
-        private DamageSnapshot _baseSnapshot;
+        private DamageSnapshot _baseDamage;
+        private DamageSnapshot _appliedDamage;
+        private bool _originalPvpEnabled;
+        private bool _originalBodyDamageEnabled;
         private bool _overrideActive;
         private bool _roundActive;
         private bool _disablePvpBeforeRound;
         private PvpMode _mode = PvpMode.Quick;
         private static PvpModeServerSettings _activeInstance;
 
-        private sealed class DamageSnapshot
+        private struct DamageSnapshot
         {
-            public bool TeamsEnabled;
-            public bool IsPvpEnabled;
-            public bool IsBodyDamageEnabled;
             public byte NailDamage;
             public byte GreatSlashDamage;
             public byte DashSlashDamage;
@@ -45,11 +45,6 @@ namespace HKMP.Rounds.Server
         public PvpModeServerSettings(IServerApi serverApi)
         {
             _serverApi = serverApi ?? throw new ArgumentNullException(nameof(serverApi));
-            ServerSettings settings = GetMutableSettings(out string message);
-            if (settings != null)
-            {
-                _baseSnapshot = Capture(settings);
-            }
             _activeInstance = this;
         }
 
@@ -91,7 +86,7 @@ namespace HKMP.Rounds.Server
 
         public static bool PreparePersistentServerSettings(object serverSettingsObject)
         {
-            if (!IsActive || serverSettingsObject == null || _activeInstance._baseSnapshot == null)
+            if (!IsActive || serverSettingsObject == null)
             {
                 return false;
             }
@@ -104,9 +99,9 @@ namespace HKMP.Rounds.Server
 
             try
             {
-                bool teamsEnabled = settings.TeamsEnabled;
-                ApplySnapshot(settings, _activeInstance._baseSnapshot);
-                settings.TeamsEnabled = teamsEnabled;
+                settings.IsPvpEnabled = _activeInstance._originalPvpEnabled;
+                settings.IsBodyDamageEnabled = _activeInstance._originalBodyDamageEnabled;
+                ApplySnapshot(settings, _activeInstance.ResolveBaseDamage(Capture(settings)));
                 return true;
             }
             catch (Exception exception)
@@ -146,6 +141,16 @@ namespace HKMP.Rounds.Server
             return false;
         }
 
+        private DamageSnapshot ResolveBaseDamage(DamageSnapshot live)
+        {
+            if (_overrideActive && (live.Equals(_appliedDamage) || live.Equals(default(DamageSnapshot))))
+            {
+                return _baseDamage;
+            }
+
+            return live;
+        }
+
         private bool ApplyCurrentState(out string message)
         {
             message = string.Empty;
@@ -155,34 +160,36 @@ namespace HKMP.Rounds.Server
                 return false;
             }
 
-            DamageSnapshot currentSnapshot = Capture(liveSettings);
-            if (!_overrideActive || _baseSnapshot == null)
+            DamageSnapshot baseDamage = ResolveBaseDamage(Capture(liveSettings));
+            if (!_overrideActive)
             {
-                _baseSnapshot = currentSnapshot;
+                _originalPvpEnabled = liveSettings.IsPvpEnabled;
+                _originalBodyDamageEnabled = liveSettings.IsBodyDamageEnabled;
             }
-            ServerSettings desiredSettings = new ServerSettings();
-            ApplySnapshot(desiredSettings, currentSnapshot);
 
-            ApplySnapshot(desiredSettings, _baseSnapshot);
-            desiredSettings.TeamsEnabled = currentSnapshot.TeamsEnabled;
+            ServerSettings rollbackSettings = new ServerSettings();
+            rollbackSettings.SetAllProperties(liveSettings);
+            ServerSettings desiredSettings = new ServerSettings();
+            desiredSettings.SetAllProperties(liveSettings);
             bool blockPvp = _disablePvpBeforeRound && !_roundActive;
             desiredSettings.IsPvpEnabled = !blockPvp;
             desiredSettings.IsBodyDamageEnabled = false;
+            ApplySnapshot(desiredSettings, baseDamage);
 
-            if (blockPvp)
-            {
-                SetAllDamage(desiredSettings, 0);
-            }
-            else if (_mode == PvpMode.OneShot)
+            if (!blockPvp && _mode == PvpMode.OneShot)
             {
                 ApplyOneShot(desiredSettings);
             }
-            ServerSettings rollbackSettings = new ServerSettings();
-            ApplySnapshot(rollbackSettings, currentSnapshot);
+            else if (_roundActive && baseDamage.Equals(default(DamageSnapshot)))
+            {
+                ApplySnapshot(desiredSettings, Capture(new ServerSettings()));
+            }
 
             try
             {
                 _serverApi.ServerManager.ApplyServerSettings(desiredSettings);
+                _baseDamage = baseDamage;
+                _appliedDamage = Capture(desiredSettings);
                 _overrideActive = true;
                 return true;
             }
@@ -230,9 +237,6 @@ namespace HKMP.Rounds.Server
         {
             return new DamageSnapshot
             {
-                TeamsEnabled = settings.TeamsEnabled,
-                IsPvpEnabled = settings.IsPvpEnabled,
-                IsBodyDamageEnabled = settings.IsBodyDamageEnabled,
                 NailDamage = settings.NailDamage,
                 GreatSlashDamage = settings.GreatSlashDamage,
                 DashSlashDamage = settings.DashSlashDamage,
@@ -253,14 +257,6 @@ namespace HKMP.Rounds.Server
 
         private static void ApplySnapshot(ServerSettings settings, DamageSnapshot snapshot)
         {
-            if (settings == null || snapshot == null)
-            {
-                return;
-            }
-
-            settings.TeamsEnabled = snapshot.TeamsEnabled;
-            settings.IsPvpEnabled = snapshot.IsPvpEnabled;
-            settings.IsBodyDamageEnabled = snapshot.IsBodyDamageEnabled;
             settings.NailDamage = snapshot.NailDamage;
             settings.GreatSlashDamage = snapshot.GreatSlashDamage;
             settings.DashSlashDamage = snapshot.DashSlashDamage;
@@ -297,23 +293,5 @@ namespace HKMP.Rounds.Server
             settings.SharpShadowDamage = 0;
         }
 
-        private static void SetAllDamage(ServerSettings settings, byte value)
-        {
-            settings.NailDamage = value;
-            settings.GreatSlashDamage = value;
-            settings.DashSlashDamage = value;
-            settings.CycloneSlashDamage = value;
-            settings.VengefulSpiritDamage = value;
-            settings.ShadeSoulDamage = value;
-            settings.DesolateDiveDamage = value;
-            settings.DescendingDarkDamage = value;
-            settings.HowlingWraithDamage = value;
-            settings.AbyssShriekDamage = value;
-            settings.GrubberflyElegyDamage = value;
-            settings.SporeShroomDamage = value;
-            settings.SporeDungShroomDamage = value;
-            settings.ThornOfAgonyDamage = value;
-            settings.SharpShadowDamage = value;
-        }
     }
 }

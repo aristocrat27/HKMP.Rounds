@@ -16,7 +16,6 @@ namespace HKMP.Rounds.Client
     {
         private const int DefaultRoundSoul = 198;
         private const int MantisWallSettleFrames = 8;
-        private const float LocalDeathRecoveryGraceSeconds = 1.5f;
 
         private const string MantisLordsScene =
             "Fungus2_15";
@@ -30,22 +29,19 @@ namespace HKMP.Rounds.Client
         private static bool _returnToBenchPending;
         private static bool _localDeathStarted;
         private static bool _localDeathCompleted;
+        private static bool _nativeDeathRespawnStarted;
         private static bool _mantisWallWasBroken;
-        private static bool _lastBenchStateCaptured;
         private static bool _forceCapturedBenchRespawnType;
         private static bool _giveLifebloodMasks;
         private static int _lifebloodMaskCount;
         private static bool _blueHealthHookInstalled;
-        private static string _lastBenchSceneName;
 
         private static uint _preparingRoundId;
         private static uint _roundId;
         private static int _roundGeneration;
         private static int _preparationGeneration;
 
-        private static string _lastBenchMarkerName;
         private static int _lastBenchRespawnType;
-        private static GlobalEnums.MapZone _lastBenchMapZone;
 
         private static Coroutine _preparationCoroutine;
         private static Coroutine _roundStartHealthCoroutine;
@@ -79,6 +75,8 @@ namespace HKMP.Rounds.Client
 
             On.GameManager.OnNextLevelReady +=
                 OnNextLevelReady;
+
+            On.GameManager.ReadyForRespawn += OnReadyForRespawn;
         }
 
         public static void Prepare(
@@ -194,17 +192,13 @@ namespace HKMP.Rounds.Client
             _returnToBenchPending = false;
             _localDeathStarted = false;
             _localDeathCompleted = false;
+            _nativeDeathRespawnStarted = false;
             _mantisWallWasBroken = false;
-            _lastBenchStateCaptured = false;
             _forceCapturedBenchRespawnType = false;
             _giveLifebloodMasks = giveLifebloodMasks;
             _lifebloodMaskCount = giveLifebloodMasks ? 2 : 0;
 
-            _lastBenchMarkerName = null;
-            _lastBenchSceneName = null;
             _lastBenchRespawnType = 0;
-            _lastBenchMapZone =
-                GlobalEnums.MapZone.NONE;
 
             CancelRoundCoroutines();
 
@@ -221,7 +215,7 @@ namespace HKMP.Rounds.Client
 
         public static void NotifyLocalDeathStarted()
         {
-            if (_roundId == 0 ||
+            if (_roundId == 0 || _localDeathStarted ||
                 !RoundClientManager.IsRoundActive)
             {
                 return;
@@ -261,6 +255,10 @@ namespace HKMP.Rounds.Client
             get { return _returnToBenchPending; }
         }
 
+        internal static bool IsHandlingRoundDeath => _roundId != 0 &&
+            (_localDeathStarted || (_returnToBenchPending && HeroController.instance != null &&
+             HeroController.instance.cState != null && HeroController.instance.cState.dead));
+
         public static bool IsGameplayTransitionPending
         {
             get
@@ -272,7 +270,7 @@ namespace HKMP.Rounds.Client
         public static void NotifyRoundEnded(
             uint roundId)
         {
-            if (roundId != _roundId || _returnToBenchPending)
+            if (roundId == 0 || roundId != _roundId || _returnToBenchPending)
             {
                 return;
             }
@@ -284,9 +282,9 @@ namespace HKMP.Rounds.Client
 
             RoundRoomExitBlocker.Release();
 
-            ObserveMantisWallState();
+            GameObject wall = ObserveMantisWallState();
             PreserveMantisLordsBreakableWall();
-            EnforceMantisWallState();
+            EnforceMantisWallState(wall);
 
             StartReturnToBench(
                 _roundGeneration);
@@ -323,17 +321,13 @@ namespace HKMP.Rounds.Client
             _returnToBenchPending = false;
             _localDeathStarted = false;
             _localDeathCompleted = false;
+            _nativeDeathRespawnStarted = false;
             _mantisWallWasBroken = false;
-            _lastBenchStateCaptured = false;
             _forceCapturedBenchRespawnType = false;
             _giveLifebloodMasks = false;
             _lifebloodMaskCount = 0;
 
-            _lastBenchMarkerName = null;
-            _lastBenchSceneName = null;
             _lastBenchRespawnType = 0;
-            _lastBenchMapZone =
-                GlobalEnums.MapZone.NONE;
 
             CancelRoundCoroutines();
             PhantomMapClientController.ClearPendingPhantomDeathReturn();
@@ -344,9 +338,48 @@ namespace HKMP.Rounds.Client
             DebugShadeController.Disable();
         }
 
+        private static void OnReadyForRespawn(
+            On.GameManager.orig_ReadyForRespawn orig,
+            GameManager self,
+            bool firstLevelForPlayer)
+        {
+            if (firstLevelForPlayer || !IsHandlingRoundDeath || EmergencyBenchWarpController.IsWarpRunning)
+            {
+                orig(self, firstLevelForPlayer);
+                return;
+            }
+
+            _localDeathStarted = true;
+            _nativeDeathRespawnStarted = true;
+            using (RoundRoomExitBlocker.AcquireProgrammaticTransition())
+            {
+                BenchLocation target = ResolveRoundEndBench(out _, out string message);
+                if (target != null &&
+                    BenchwarpIntegration.TryPrepareWarpTarget(target, out var snapshot, out message))
+                {
+                    if (PhantomMapClientController.PrepareForBenchWarp(target))
+                    {
+                        PhantomMapClientController.ClearPendingPhantomDeathReturn();
+                    }
+                    else
+                    {
+                        BenchwarpIntegration.CompleteWarpTarget(snapshot, false);
+                        message = "The selected bench has an invalid phantom map.";
+                    }
+                }
+
+                if (!string.IsNullOrEmpty(message))
+                {
+                    Modding.Logger.LogError("[HKMP.Rounds] Could not set the death respawn bench: " + message);
+                }
+
+                orig(self, firstLevelForPlayer);
+            }
+        }
+
         private static void OnAfterPlayerDead()
         {
-            if (_roundId == 0)
+            if (!IsHandlingRoundDeath)
             {
                 return;
             }
@@ -446,28 +479,12 @@ namespace HKMP.Rounds.Client
                 return;
             }
 
-            if (string.IsNullOrWhiteSpace(data.respawnScene) ||
-                string.IsNullOrWhiteSpace(data.respawnMarkerName) ||
-                !BenchPolicyController.CanUseBenchLocation(new BenchLocation(
-                    data.respawnScene,
-                    data.respawnMarkerName,
-                    (int)data.mapZone,
-                    string.Empty,
-                    PhantomMapClientController.GetPhantomMapIdForScene(data.respawnScene))))
+            if (BenchPolicyController.ObserveRespawnBench(data) == null)
             {
                 return;
             }
 
-            ClientPreferencesStore.RememberLastRealBench(
-                data.respawnScene,
-                data.respawnMarkerName,
-                (int)data.mapZone);
-
-            _lastBenchSceneName = data.respawnScene;
-            _lastBenchMarkerName = data.respawnMarkerName;
             _lastBenchRespawnType = 1;
-            _lastBenchMapZone = data.mapZone;
-            _lastBenchStateCaptured = true;
         }
 
         public static void ApplyRoundStartHealth(bool giveLifebloodMasks)
@@ -835,8 +852,8 @@ namespace HKMP.Rounds.Client
         private static IEnumerator ReturnToLastBench(
             int generation)
         {
+            yield return null;
             float readinessDeadline = Time.realtimeSinceStartup + 45f;
-            float deathRecoveryDeadline = Time.realtimeSinceStartup + LocalDeathRecoveryGraceSeconds;
             while (_returnToBenchPending && generation == _roundGeneration &&
                    Time.realtimeSinceStartup < readinessDeadline)
             {
@@ -845,10 +862,8 @@ namespace HKMP.Rounds.Client
                 GameManager gameManager = GameManager.instance;
                 bool heroDead = hero != null && hero.cState != null && hero.cState.dead;
                 bool localDeathUnresolved = _localDeathStarted && !_localDeathCompleted;
-                bool allowNativeDeathRecovery = _localDeathStarted &&
-                    Time.realtimeSinceStartup >= deathRecoveryDeadline;
                 if (hero == null || data == null || gameManager == null || gameManager.IsInSceneTransition ||
-                    ((heroDead || localDeathUnresolved) && !allowNativeDeathRecovery))
+                    heroDead || localDeathUnresolved)
                 {
                     yield return null;
                     continue;
@@ -864,47 +879,26 @@ namespace HKMP.Rounds.Client
 
             HeroController readyHero = HeroController.instance;
             GameManager readyManager = GameManager.instance;
-            if (readyHero == null || PlayerData.instance == null || readyManager == null ||
-                readyManager.IsInSceneTransition ||
-                ((readyHero.cState != null && readyHero.cState.dead) && !_localDeathStarted))
+            if (Time.realtimeSinceStartup >= readinessDeadline || readyHero == null ||
+                PlayerData.instance == null || readyManager == null || readyManager.IsInSceneTransition ||
+                (readyHero.cState != null && readyHero.cState.dead))
             {
                 Modding.Logger.LogError("[HKMP.Rounds] The player did not become ready for round-end bench return.");
                 FinishRoundEndBenchReturn();
                 yield break;
             }
 
-            BenchLocation target;
-            bool exactSelection;
-            string resolutionMessage;
-            bool resolved = BenchPolicyController.TryResolveWarpTarget(
-                out target,
-                out exactSelection,
-                out resolutionMessage);
-            if (!resolved && !exactSelection)
+            if (_nativeDeathRespawnStarted)
             {
-                if (PhantomMapClientController.TryGetActivePhantomBenchTarget(out target))
-                {
-                    exactSelection = true;
-                    resolutionMessage = "Using the paired phantom Mantis return bench.";
-                }
-                else
-                {
-                    target = ResolveRoundEndFallbackBench(null);
-                }
-            }
-
-            if (target == null || !target.IsValid)
-            {
-                Modding.Logger.LogError(
-                    "[HKMP.Rounds] Round-end warp has no valid destination. " + resolutionMessage);
                 FinishRoundEndBenchReturn();
                 yield break;
             }
 
-            if (!BenchPolicyController.CanUseBenchLocation(target))
+            BenchLocation target = ResolveRoundEndBench(out bool exactSelection, out string resolutionMessage);
+            if (target == null)
             {
                 Modding.Logger.LogError(
-                    "[HKMP.Rounds] The resolved round-end bench is unavailable on this client: " + target.DisplayName);
+                    "[HKMP.Rounds] Round-end warp has no valid destination. " + resolutionMessage);
                 FinishRoundEndBenchReturn();
                 yield break;
             }
@@ -975,6 +969,33 @@ namespace HKMP.Rounds.Client
             }
         }
 
+        private static BenchLocation ResolveRoundEndBench(out bool exactSelection, out string message)
+        {
+            if (BenchPolicyController.TryResolveWarpTarget(out BenchLocation target, out exactSelection, out message))
+            {
+                return target;
+            }
+
+            if (exactSelection)
+            {
+                return null;
+            }
+
+            exactSelection = PhantomMapClientController.TryGetActivePhantomBenchTarget(out target);
+            if (!exactSelection)
+            {
+                target = ResolveRoundEndFallbackBench(null);
+            }
+
+            if (!BenchPolicyController.CanUseBenchLocation(target))
+            {
+                return null;
+            }
+
+            message = string.Empty;
+            return target;
+        }
+
         private static BenchLocation ResolveRoundEndFallbackBench(BenchLocation excluded)
         {
             List<BenchLocation> benches = BenchCatalog.GetBuiltInCatalog()
@@ -1007,9 +1028,11 @@ namespace HKMP.Rounds.Client
 
         private static void FinishRoundEndBenchReturn()
         {
+            _roundId = 0;
             _returnToBenchPending = false;
             _localDeathStarted = false;
             _localDeathCompleted = false;
+            _nativeDeathRespawnStarted = false;
             _forceCapturedBenchRespawnType = false;
             PhantomMapClientController.ClearPendingPhantomDeathReturn();
             _returnToBenchCoroutine = null;
@@ -1032,8 +1055,10 @@ namespace HKMP.Rounds.Client
         private static IEnumerator WatchMantisWallState(
             int generation)
         {
-            string previousScene = null;
+            int? previousScene = null;
             int settleFrames = 0;
+            GameObject wall = null;
+            bool checkedWall = false;
 
             while (_roundId != 0 &&
                    generation == _roundGeneration)
@@ -1041,16 +1066,13 @@ namespace HKMP.Rounds.Client
                 string sceneName =
                     GetCurrentSceneName();
 
-                if (!string.Equals(
-                        sceneName,
-                        previousScene,
-                        StringComparison.Ordinal))
+                int handle = UnityEngine.SceneManagement.SceneManager.GetActiveScene().handle;
+                if (handle != previousScene)
                 {
-                    previousScene =
-                        sceneName;
-
-                    settleFrames =
-                        MantisWallSettleFrames;
+                    previousScene = handle;
+                    settleFrames = MantisWallSettleFrames;
+                    wall = null;
+                    checkedWall = false;
                 }
 
                 if (string.Equals(
@@ -1062,14 +1084,16 @@ namespace HKMP.Rounds.Client
                     {
                         settleFrames--;
                     }
-                    else
+                    else if (!checkedWall || (!_mantisWallWasBroken &&
+                        (wall == null || !wall.activeInHierarchy)))
                     {
-                        ObserveMantisWallState();
+                        checkedWall = true;
+                        wall = ObserveMantisWallState();
 
                         if (_mantisWallWasBroken)
                         {
                             PreserveMantisLordsBreakableWall();
-                            EnforceMantisWallState();
+                            EnforceMantisWallState(wall);
                         }
                     }
                 }
@@ -1080,50 +1104,32 @@ namespace HKMP.Rounds.Client
             _mantisWallCoroutine = null;
         }
 
-        private static void ObserveMantisWallState()
+        private static GameObject ObserveMantisWallState()
         {
-            if (!string.Equals(
-                    GetCurrentSceneName(),
-                    MantisLordsScene,
-                    StringComparison.Ordinal))
+            if (!string.Equals(GetCurrentSceneName(), MantisLordsScene, StringComparison.Ordinal))
             {
-                return;
+                return null;
             }
 
             try
             {
-                GameManager gameManager =
-                    GameManager.instance;
-
-                if (gameManager != null &&
-                    gameManager.sceneData != null)
-                {
-                    PersistentBoolData savedState =
-                        gameManager.sceneData.FindMyState(
-                            new PersistentBoolData
-                            {
-                                id =
-                                    MantisLordsBreakableWallId,
-                                sceneName =
-                                    MantisLordsScene
-                            });
-
-                    if (savedState != null &&
-                        savedState.activated)
-                    {
-                        _mantisWallWasBroken = true;
-                        return;
-                    }
-                }
-
-                GameObject breakableWall =
-                    GameObject.Find(
-                        MantisLordsBreakableWallId);
-
-                if (breakableWall == null)
+                GameObject wall = GameObject.Find(MantisLordsBreakableWallId);
+                if (wall == null)
                 {
                     _mantisWallWasBroken = true;
                 }
+                else if (!_mantisWallWasBroken && GameManager.instance != null &&
+                         GameManager.instance.sceneData != null)
+                {
+                    PersistentBoolData savedState = GameManager.instance.sceneData.FindMyState(
+                        new PersistentBoolData
+                        {
+                            id = MantisLordsBreakableWallId,
+                            sceneName = MantisLordsScene
+                        });
+                    _mantisWallWasBroken = savedState != null && savedState.activated;
+                }
+                return wall;
             }
             catch (Exception exception)
             {
@@ -1131,6 +1137,7 @@ namespace HKMP.Rounds.Client
                     "[HKMP.Rounds] Failed to inspect Mantis Lords wall state. " +
                     "Exception=" +
                     exception);
+                return null;
             }
         }
 
@@ -1174,28 +1181,16 @@ namespace HKMP.Rounds.Client
             }
         }
 
-        private static void EnforceMantisWallState()
+        private static void EnforceMantisWallState(GameObject wall)
         {
-            if (!_mantisWallWasBroken ||
-                !string.Equals(
-                    GetCurrentSceneName(),
-                    MantisLordsScene,
-                    StringComparison.Ordinal))
+            if (!_mantisWallWasBroken || wall == null)
             {
                 return;
             }
 
             try
             {
-                GameObject breakableWall =
-                    GameObject.Find(
-                        MantisLordsBreakableWallId);
-
-                if (breakableWall != null)
-                {
-                    Object.Destroy(
-                        breakableWall);
-                }
+                Object.Destroy(wall);
             }
             catch (Exception exception)
             {

@@ -459,14 +459,22 @@ namespace HKMP.Rounds.Client
                 return;
             }
 
-            if (IsAtBench(data))
+            List<int> equipped = data.equippedCharms;
+            bool unchanged = equipped.Count == _lastAllowedEquippedCharms.Count;
+            for (int i = 0; unchanged && i < equipped.Count; i++)
             {
-                _lastAllowedEquippedCharms = new List<int>(data.equippedCharms);
+                unchanged = equipped[i] == _lastAllowedEquippedCharms[i];
+            }
+
+            if (unchanged)
+            {
                 return;
             }
 
-            if (data.equippedCharms.SequenceEqual(_lastAllowedEquippedCharms))
+            if (IsAtBench(data))
             {
+                _lastAllowedEquippedCharms.Clear();
+                _lastAllowedEquippedCharms.AddRange(equipped);
                 return;
             }
 

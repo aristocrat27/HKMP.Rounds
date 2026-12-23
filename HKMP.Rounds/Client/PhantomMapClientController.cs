@@ -8,7 +8,6 @@ using System;
 using System.Collections;
 using System.Collections.Generic;
 using System.Globalization;
-using System.Linq;
 using UnityEngine;
 using UnityEngine.SceneManagement;
 
@@ -38,6 +37,7 @@ namespace HKMP.Rounds.Client
         private IDisposable _sceneTransitionScope;
         private bool _mapTravelProgressPending;
         private string _mapTravelProgressScene = string.Empty;
+        private int? _hiddenBackgroundScene;
         private readonly Dictionary<Renderer, bool> _backgroundRendererStates = new Dictionary<Renderer, bool>();
         private readonly Dictionary<ushort, int> _remotePlayerMaps = new Dictionary<ushort, int>();
         private float _nextPlayerVisibilityCheck;
@@ -154,6 +154,11 @@ namespace HKMP.Rounds.Client
                 return true;
             }
 
+            return MatchesMantisInstance(playerId);
+        }
+
+        internal static bool MatchesMantisInstance(ushort playerId)
+        {
             PhantomMapClientController controller = _instance;
             if (controller == null)
             {
@@ -636,7 +641,7 @@ namespace HKMP.Rounds.Client
             {
                 _activePhantomMapId = _pendingPhantomDeathBenchWarpId;
             }
-            _backgroundRendererStates.Clear();
+            RestoreAllBackgroundRenderers();
             if (!MantisVillageScenes.Contains(scene.name))
             {
                 if (_activePhantomMapId > 0 && !EmergencyBenchWarpController.IsWarpRunning)
@@ -791,6 +796,7 @@ namespace HKMP.Rounds.Client
         }
         private void OnAfterPlayerDead()
         {
+            if (RoundPreparation.IsHandlingRoundDeath) return;
             int mapId = _pendingPhantomDeathBenchWarpId > 0 ? _pendingPhantomDeathBenchWarpId : _activePhantomMapId;
             if (mapId <= 0) return;
             _pendingPhantomDeathBenchWarpId = mapId;
@@ -947,7 +953,12 @@ namespace HKMP.Rounds.Client
         }
         private void UpdateRemotePlayersVisibility()
         {
-            LastAttackerTracker.FilterSpawnedAttacks();
+            UpdateRemotePlayersVisibility(MantisVillageScenes.Contains(SafeCurrentScene()));
+        }
+
+        private void UpdateRemotePlayersVisibility(bool inMantis)
+        {
+            LastAttackerTracker.FilterSpawnedAttacks(inMantis);
             IClientManager clientManager = _clientApi == null ? null : _clientApi.ClientManager;
             if (clientManager == null)
             {
@@ -960,7 +971,6 @@ namespace HKMP.Rounds.Client
                 return;
             }
 
-            bool inMantis = MantisVillageScenes.Contains(SafeCurrentScene());
             foreach (IClientPlayer player in players)
             {
                 if (player == null || !player.IsInLocalScene)
@@ -976,7 +986,7 @@ namespace HKMP.Rounds.Client
                         continue;
                     }
 
-                    bool shouldBeVisible = !inMantis || IsPlayerInSamePhantomMap(player.Id);
+                    bool shouldBeVisible = !inMantis || MatchesMantisInstance(player.Id);
                     SetPlayerContainerVisible(container, shouldBeVisible);
                 }
                 catch (MissingReferenceException exception)
@@ -1048,14 +1058,20 @@ namespace HKMP.Rounds.Client
         }
         private void LateUpdate()
         {
-            if (!MantisVillageScenes.Contains(SafeCurrentScene()) ||
-                Time.unscaledTime < _nextPlayerVisibilityCheck)
+            if (Time.unscaledTime < _nextPlayerVisibilityCheck)
             {
                 return;
             }
 
             _nextPlayerVisibilityCheck = Time.unscaledTime + PlayerVisibilityRefreshInterval;
-            UpdateRemotePlayersVisibility();
+            if (MantisVillageScenes.Contains(SafeCurrentScene()))
+            {
+                UpdateRemotePlayersVisibility(true);
+            }
+            else
+            {
+                LastAttackerTracker.FilterSpawnedAttacks(false);
+            }
         }
         private void ApplyBackgroundVisibilityToActiveScene()
         {
@@ -1067,14 +1083,17 @@ namespace HKMP.Rounds.Client
             }
             Scene activeScene = UnityEngine.SceneManagement.SceneManager.GetActiveScene();
             if (!activeScene.IsValid() || !activeScene.isLoaded) return;
+            if (_hiddenBackgroundScene == activeScene.handle) return;
+            RestoreAllBackgroundRenderers();
             GameObject[] roots = activeScene.GetRootGameObjects();
+            List<Renderer> renderers = new List<Renderer>();
             for (int i = 0; i < roots.Length; i++)
             {
                 GameObject root = roots[i];
                 if (root == null || IsNetworkPlayerRoot(root) || root.GetComponent<HeroController>() != null)
                     continue;
-                Renderer[] renderers = root.GetComponentsInChildren<Renderer>(true);
-                for (int j = 0; j < renderers.Length; j++)
+                root.GetComponentsInChildren(true, renderers);
+                for (int j = 0; j < renderers.Count; j++)
                 {
                     Renderer r = renderers[j];
                     if (r != null && IsPhantomBackgroundRenderer(r, root.transform))
@@ -1085,10 +1104,12 @@ namespace HKMP.Rounds.Client
                     }
                 }
             }
+            _hiddenBackgroundScene = activeScene.handle;
         }
         private void RestoreAllBackgroundRenderers()
         {
-            foreach (KeyValuePair<Renderer, bool> state in _backgroundRendererStates.ToArray())
+            _hiddenBackgroundScene = null;
+            foreach (KeyValuePair<Renderer, bool> state in _backgroundRendererStates)
             {
                 if (state.Key != null) state.Key.enabled = state.Value;
             }
@@ -1145,8 +1166,11 @@ namespace HKMP.Rounds.Client
             try
             {
                 Scene active = UnityEngine.SceneManagement.SceneManager.GetActiveScene();
-                if (active.IsValid() && active.isLoaded && !string.IsNullOrWhiteSpace(active.name))
-                    return GetLogicalSceneName(active.name);
+                if (active.IsValid() && active.isLoaded)
+                {
+                    string name = active.name;
+                    if (!string.IsNullOrWhiteSpace(name)) return GetLogicalSceneName(name);
+                }
                 return GameManager.instance != null ? GetLogicalSceneName(GameManager.instance.sceneName) : string.Empty;
             }
             catch

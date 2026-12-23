@@ -12,8 +12,6 @@ namespace HKMP.Rounds.Client
         private static bool _persistentDisabled;
         private static bool _deathSuppressionPending;
 
-        private static Coroutine _deathSuppressionCoroutine;
-
         public static bool IsDisabled
         {
             get
@@ -37,6 +35,9 @@ namespace HKMP.Rounds.Client
             ModHooks.GetPlayerBoolHook +=
                 GetPlayerBoolHook;
 
+            ModHooks.SetPlayerStringHook += OnSetPlayerString;
+            ModHooks.OnEnableEnemyHook += OnEnableEnemy;
+
             ModHooks.BeforePlayerDeadHook +=
                 BeforePlayerDead;
 
@@ -50,51 +51,48 @@ namespace HKMP.Rounds.Client
         public static void SetDisabled(
             bool disabled)
         {
-            _roundDisabled =
-                disabled;
-
-            if (!IsDisabled)
+            bool wasDisabled = IsDisabled;
+            _roundDisabled = disabled;
+            if (!wasDisabled && IsDisabled)
             {
-                StopDeathSuppression();
-                return;
+                SuppressShadeState();
+                DestroySpawnedShade();
             }
-
-            SuppressShadeState();
-            DestroySpawnedShade();
-            StartDeathSuppression();
         }
 
-        public static void SetPersistentDisabled(
-            bool disabled)
+        public static void SetPersistentDisabled(bool disabled)
         {
-            _persistentDisabled =
-                disabled;
-
-            if (!IsDisabled)
+            bool wasDisabled = IsDisabled;
+            _persistentDisabled = disabled;
+            if (!wasDisabled && IsDisabled)
             {
-                StopDeathSuppression();
-                return;
+                SuppressShadeState();
+                DestroySpawnedShade();
             }
-
-            SuppressShadeState();
-            DestroySpawnedShade();
-            StartDeathSuppression();
         }
 
         public static void Disable()
         {
-            _roundDisabled =
-                false;
+            SetDisabled(false);
+        }
 
-            if (IsDisabled)
+        private static string OnSetPlayerString(string name, string value)
+        {
+            return IsDisabled && name == "shadeScene" ? "None" : value;
+        }
+
+        private static bool OnEnableEnemy(GameObject enemy, bool isAlreadyDead)
+        {
+            if (IsDisabled && enemy != null)
             {
-                SuppressShadeState();
-                DestroySpawnedShade();
-                StartDeathSuppression();
-                return;
+                string name = enemy.name;
+                if (name == "Shade" || name == "Shade(Clone)")
+                {
+                    Object.Destroy(enemy);
+                    return true;
+                }
             }
-
-            StopDeathSuppression();
+            return isAlreadyDead;
         }
 
         public static void BeginDeathSuppression()
@@ -109,7 +107,6 @@ namespace HKMP.Rounds.Client
 
             SuppressShadeState();
             DestroySpawnedShade();
-            StartDeathSuppression();
         }
 
         private static void OnSceneChanged(
@@ -152,7 +149,6 @@ namespace HKMP.Rounds.Client
 
             SuppressShadeState();
             DestroySpawnedShade();
-            StartDeathSuppression();
         }
 
         private static void AfterPlayerDead()
@@ -201,17 +197,7 @@ namespace HKMP.Rounds.Client
             SuppressShadeState();
             DestroySpawnedShade();
 
-            _deathSuppressionPending =
-                false;
-
-            if (IsDisabled)
-            {
-                StartDeathSuppression();
-            }
-            else
-            {
-                StopDeathSuppression();
-            }
+            _deathSuppressionPending = false;
         }
 
         private static void SuppressShadeState()
@@ -237,57 +223,6 @@ namespace HKMP.Rounds.Client
                     "Exception=" +
                     exception);
             }
-        }
-
-        private static void StartDeathSuppression()
-        {
-            if (!IsDisabled ||
-                _deathSuppressionCoroutine != null)
-            {
-                return;
-            }
-
-            System.Collections.IEnumerator routine =
-                SuppressShadeDuringDeath();
-
-            HeroController hero =
-                HeroController.instance;
-
-            if (hero != null)
-            {
-                _deathSuppressionCoroutine =
-                    hero.StartCoroutine(
-                        routine);
-
-                return;
-            }
-
-            if (GameManager.instance != null)
-            {
-                _deathSuppressionCoroutine =
-                    GameManager.instance.StartCoroutine(
-                        routine);
-            }
-        }
-
-        private static void StopDeathSuppression()
-        {
-            _deathSuppressionCoroutine =
-                null;
-        }
-
-        private static System.Collections.IEnumerator SuppressShadeDuringDeath()
-        {
-            while (IsDisabled)
-            {
-                SuppressShadeState();
-                DestroySpawnedShade();
-
-                yield return null;
-            }
-
-            _deathSuppressionCoroutine =
-                null;
         }
 
         private static void DestroySpawnedShade()

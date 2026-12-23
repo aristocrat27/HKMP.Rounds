@@ -110,25 +110,10 @@ namespace HKMP.Rounds.Client
             }
         }
 
-        public static KeyCode ReadyKey
-        {
-            get { return ParseKey(_data.ReadyKey, KeyCode.Alpha1); }
-        }
-
-        public static KeyCode StatsKey
-        {
-            get { return ParseKey(_data.StatsKey, KeyCode.Alpha2); }
-        }
-
-        public static KeyCode ReadyHudKey
-        {
-            get { return ParseKey(_data.ReadyHudKey, KeyCode.Alpha3); }
-        }
-
-        public static KeyCode FreezeKey
-        {
-            get { return ParseKey(_data.FreezeKey, KeyCode.F8); }
-        }
+        public static KeyCode ReadyKey { get; private set; }
+        public static KeyCode StatsKey { get; private set; }
+        public static KeyCode ReadyHudKey { get; private set; }
+        public static KeyCode FreezeKey { get; private set; }
 
         public static string FormatKeyCode(KeyCode key)
         {
@@ -661,6 +646,11 @@ namespace HKMP.Rounds.Client
 
         private static void Save()
         {
+            ReadyKey = ParseKey(_data.ReadyKey, KeyCode.Alpha1);
+            StatsKey = ParseKey(_data.StatsKey, KeyCode.Alpha2);
+            ReadyHudKey = ParseKey(_data.ReadyHudKey, KeyCode.Alpha3);
+            FreezeKey = ParseKey(_data.FreezeKey, KeyCode.F8);
+
             try
             {
                 string directory = Path.GetDirectoryName(FilePath);

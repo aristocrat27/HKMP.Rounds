@@ -294,7 +294,7 @@ namespace HKMP.Rounds.Client
         private void DrawOverlay()
         {
             Color previousColor = GUI.color;
-            GUI.color = new Color(0.025f, 0.030f, 0.043f, 0.80f);
+            GUI.color = new Color(0.025f, 0.030f, 0.043f, 0.92f);
             GUI.DrawTexture(_windowRect, Texture2D.whiteTexture);
 
             Rect headerRect = new Rect(
@@ -305,6 +305,10 @@ namespace HKMP.Rounds.Client
 
             GUI.color = new Color(0.075f, 0.085f, 0.105f, 0.96f);
             GUI.DrawTexture(headerRect, Texture2D.whiteTexture);
+            GUI.color = new Color(0.76f, 0.66f, 0.46f, 0.85f);
+            GUI.DrawTexture(
+                new Rect(_windowRect.x, _windowRect.y + 31f, _windowRect.width, 1f),
+                Texture2D.whiteTexture);
             GUI.color = previousColor;
 
             GUI.Label(
@@ -662,7 +666,7 @@ namespace HKMP.Rounds.Client
                 fontSize = 16,
                 fontStyle = FontStyle.Bold,
                 alignment = TextAnchor.MiddleLeft,
-                normal = { textColor = new Color(0.92f, 0.94f, 0.98f) }
+                normal = { textColor = new Color(0.96f, 0.84f, 0.59f) }
             };
 
             _statisticsStyle = new GUIStyle(GUI.skin.label)

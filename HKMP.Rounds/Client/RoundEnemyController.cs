@@ -47,8 +47,12 @@ namespace HKMP.Rounds.Client
         public static void SetPersistentDisabled(
             bool disabled)
         {
-            _persistentDisabled =
-                disabled;
+            if (_persistentDisabled == disabled)
+            {
+                return;
+            }
+
+            _persistentDisabled = disabled;
 
             if (!IsDisabled)
             {

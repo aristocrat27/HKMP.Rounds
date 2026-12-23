@@ -21,7 +21,11 @@ namespace HKMP.Rounds.Client
         private bool _stateRequestPending;
         private float _nextDiscoveryAt;
         private string _lastSentCatalogJson = string.Empty;
-        private string _lastHostSatBenchKey = string.Empty;
+        private BenchLocation _lastHostBench;
+        private static BenchLocation _observedBench;
+        private static bool _observedAtBench;
+        private static bool _observedBenchValid;
+        private static int _observedSceneHandle;
         private bool _discoveryPending;
 
         private static bool _canManageSharedBench;
@@ -110,7 +114,7 @@ namespace HKMP.Rounds.Client
             _stateRequestPending = _clientConnected;
             _initialized = true;
             _lastSentCatalogJson = string.Empty;
-            _lastHostSatBenchKey = string.Empty;
+            _lastHostBench = null;
             _hasServerState = false;
             _discoveryPending = _clientConnected;
             _nextDiscoveryAt = Time.unscaledTime + (_clientConnected ? 0.75f : 1f);
@@ -141,46 +145,58 @@ namespace HKMP.Rounds.Client
             }
         }
 
-        private void CaptureCurrentBenchIfResting()
+        internal static BenchLocation ObserveRespawnBench(PlayerData data)
         {
-            PlayerData data = PlayerData.instance;
-            if (data == null || !data.atBench || data.respawnType != 1 ||
-                string.IsNullOrWhiteSpace(data.respawnScene) ||
-                string.IsNullOrWhiteSpace(data.respawnMarkerName) ||
-                !CanUseBenchLocation(new BenchLocation(
-                    data.respawnScene,
-                    data.respawnMarkerName,
-                    (int)data.mapZone,
-                    string.Empty,
-                    PhantomMapClientController.GetPhantomMapIdForScene(data.respawnScene))))
+            if (data == null || string.IsNullOrWhiteSpace(data.respawnScene) ||
+                string.IsNullOrWhiteSpace(data.respawnMarkerName))
             {
-                return;
+                _observedBench = null;
+                return null;
             }
 
             int phantomMapId = PhantomMapClientController.GetPhantomMapIdForScene(data.respawnScene);
-            ClientPreferencesStore.RememberLastRealBench(
-                data.respawnScene,
-                data.respawnMarkerName,
-                (int)data.mapZone,
-                phantomMapId);
-
-            if (_clientConnected && _canManageSharedBench && _network != null)
+            int sceneHandle = UnityEngine.SceneManagement.SceneManager.GetActiveScene().handle;
+            if (_observedBench == null || _observedSceneHandle != sceneHandle ||
+                _observedAtBench != data.atBench || _observedBench.PhantomMapId != phantomMapId ||
+                _observedBench.MapZone != (int)data.mapZone ||
+                _observedBench.SceneName != data.respawnScene ||
+                _observedBench.MarkerName != data.respawnMarkerName)
             {
-                BenchLocation location = new BenchLocation(
-                    data.respawnScene,
-                    data.respawnMarkerName,
-                    (int)data.mapZone,
-                    string.Empty,
-                    phantomMapId);
-                bool hostBenchChanged = !string.Equals(
-                    _lastHostSatBenchKey,
-                    location.Key,
-                    StringComparison.OrdinalIgnoreCase);
-                if (location.IsValid && hostBenchChanged)
+                _observedSceneHandle = sceneHandle;
+                _observedAtBench = data.atBench;
+                _observedBench = new BenchLocation(data.respawnScene, data.respawnMarkerName,
+                    (int)data.mapZone, string.Empty, phantomMapId);
+                _observedBenchValid = CanUseBenchLocation(_observedBench);
+            }
+
+            if (!_observedBenchValid)
+            {
+                return null;
+            }
+
+            ClientPreferencesStore.RememberLastRealBench(
+                data.respawnScene, data.respawnMarkerName, (int)data.mapZone, phantomMapId);
+            return _observedBench;
+        }
+
+        private void CaptureCurrentBenchIfResting()
+        {
+            PlayerData data = PlayerData.instance;
+            if (data == null || !data.atBench || data.respawnType != 1)
+            {
+                if (data == null || (!data.atBench && _observedAtBench))
                 {
-                    _lastHostSatBenchKey = location.Key;
-                    _network.ReportHostBenchSat(location);
+                    _observedBench = null;
                 }
+                return;
+            }
+
+            BenchLocation location = ObserveRespawnBench(data);
+            if (location != null && _clientConnected && _canManageSharedBench && _network != null &&
+                !location.IsSameLocation(_lastHostBench))
+            {
+                _lastHostBench = location;
+                _network.ReportHostBenchSat(location);
             }
         }
 
@@ -219,6 +235,7 @@ namespace HKMP.Rounds.Client
 
         private void OnActiveSceneChanged(Scene previous, Scene current)
         {
+            _observedBench = null;
             _lastSentCatalogJson = string.Empty;
             _discoveryPending = _clientConnected;
             _nextDiscoveryAt = Time.unscaledTime + 0.75f;
@@ -233,7 +250,7 @@ namespace HKMP.Rounds.Client
             _clientConnected = true;
             _stateRequestPending = true;
             _lastSentCatalogJson = string.Empty;
-            _lastHostSatBenchKey = string.Empty;
+            _lastHostBench = null;
             _hasServerState = false;
             _discoveryPending = true;
             _nextDiscoveryAt = Time.unscaledTime + 0.75f;
@@ -245,7 +262,7 @@ namespace HKMP.Rounds.Client
             _stateRequestPending = false;
             _discoveryPending = false;
             _lastSentCatalogJson = string.Empty;
-            _lastHostSatBenchKey = string.Empty;
+            _lastHostBench = null;
             ClearServerState();
         }
 

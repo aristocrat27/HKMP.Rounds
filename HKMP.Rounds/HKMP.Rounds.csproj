@@ -6,11 +6,11 @@
 		<AssemblyName>HKMP.Rounds</AssemblyName>
 		<TargetFramework>net472</TargetFramework>
 		<AssemblyTitle>HKMP.Rounds</AssemblyTitle>
-		<Version>2.0.1.1</Version>
-		<InformationalVersion>2.0.1.1</InformationalVersion>
+		<Version>2.1.1.1</Version>
+		<InformationalVersion>2.1.1.1</InformationalVersion>
 		<Product>HKMP.Rounds</Product>
-		<AssemblyVersion>2.0.1.1</AssemblyVersion>
-		<FileVersion>2.0.1.1</FileVersion>
+		<AssemblyVersion>2.1.1.1</AssemblyVersion>
+		<FileVersion>2.1.1.1</FileVersion>
 		<OutputPath>bin\$(Configuration)\</OutputPath>
 		<LangVersion>latest</LangVersion>
 	</PropertyGroup>

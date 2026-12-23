@@ -197,10 +197,22 @@ namespace HKMP.Rounds.Settings
             bool vignetteEnabled,
             bool hidePhantomMantisBackground)
         {
+            roundSoul = Math.Max(0, Math.Min(MaximumRoundSoul, roundSoul));
+            readyRequiredCount = Math.Max(0, Math.Min(MaximumReadyRequiredCount, readyRequiredCount));
+            if (AutoStart == autoStart && RoundSoul == roundSoul &&
+                DisableEnemies == disableEnemies && DebugDisableShade == debugDisableShade &&
+                TimerIntegrationEnabled == timerIntegrationEnabled && ReadyRequiredCount == readyRequiredCount &&
+                IndividualTeamWins == individualTeamWins && IndependentRoundsPerRoom == independentRoundsPerRoom &&
+                DisablePvpBeforeRound == disablePvpBeforeRound && GiveLifebloodMasks == giveLifebloodMasks &&
+                VignetteEnabled == vignetteEnabled && HidePhantomMantisBackground == hidePhantomMantisBackground)
+            {
+                return;
+            }
+
             bool wasAutoStart = AutoStart;
             int previousReadyRequiredCount = ReadyRequiredCount;
             AutoStart = autoStart;
-            RoundSoul = Math.Max(0, Math.Min(MaximumRoundSoul, roundSoul));
+            RoundSoul = roundSoul;
             DisableEnemies = disableEnemies;
             DebugDisableShade = debugDisableShade;
             TimerIntegrationEnabled = timerIntegrationEnabled;
@@ -210,7 +222,7 @@ namespace HKMP.Rounds.Settings
             GiveLifebloodMasks = giveLifebloodMasks;
             VignetteEnabled = vignetteEnabled;
             HidePhantomMantisBackground = hidePhantomMantisBackground;
-            ReadyRequiredCount = Math.Max(0, Math.Min(MaximumReadyRequiredCount, readyRequiredCount));
+            ReadyRequiredCount = readyRequiredCount;
             Save();
             if (wasAutoStart && !AutoStart && AutoStartDisabled != null) AutoStartDisabled();
             if (previousReadyRequiredCount != ReadyRequiredCount && ReadyRequiredCountChanged != null) ReadyRequiredCountChanged();

@@ -2358,7 +2358,8 @@ namespace HKMP.Rounds.Server
             List<string> survivors)
         {
             string title = string.IsNullOrWhiteSpace(heading) ? "ROUND RESULT" : heading.Trim();
-            List<string> lines = new List<string>();
+            const string separator = "━━━━━━━━━━━━";
+            List<string> lines = new List<string> { separator, title };
 
             if (!string.IsNullOrWhiteSpace(outcome))
             {
@@ -2378,13 +2379,7 @@ namespace HKMP.Rounds.Server
                 lines.AddRange(survivors.Where(line => !string.IsNullOrWhiteSpace(line)));
             }
 
-            int titleSeparatorLength = Math.Max(2, Math.Min(8, title.Length / 2));
-            string titleRule = new string('━', titleSeparatorLength);
-            string titleLine = titleRule + " " + title + " " + titleRule;
-            int bottomRuleLength = Math.Max(2, titleSeparatorLength * 2 + title.Length - 1);
-            string bottomRule = new string('━', bottomRuleLength);
-            lines.Insert(0, titleLine);
-            lines.Add(bottomRule);
+            lines.Add(separator);
             return string.Join("\n", lines);
         }
 

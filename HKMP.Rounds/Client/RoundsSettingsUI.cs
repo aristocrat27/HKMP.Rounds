@@ -127,6 +127,8 @@ namespace HKMP.Rounds.Client
         private GameObject _helpRoot;
         private RectTransform _helpContentRoot;
         private Text _helpTitle;
+        private Button _helpRefreshButton;
+        private Button _helpCloseButton;
         private ScrollRect _helpScrollRect;
         private bool _helpVisible;
         private string _helpReadmeContent;
@@ -145,6 +147,7 @@ namespace HKMP.Rounds.Client
         private bool _windowVisualsConfigured;
         private bool _usingFallbackUi;
         private bool _initialized;
+        private InControl.PlayerAction _menuAction;
         private bool _visible;
         private bool _closing;
         private bool _statisticsOnlyView;
@@ -246,7 +249,14 @@ namespace HKMP.Rounds.Client
                 return;
             }
 
-            ClientPreferencesStore.SynchronizeMenuKeyConflicts();
+            if (!ReferenceEquals(_menuAction, HKMPRounds.MenuOpenAction))
+            {
+                if (_menuAction != null)
+                    _menuAction.OnBindingsChanged -= ClientPreferencesStore.SynchronizeMenuKeyConflicts;
+                _menuAction = HKMPRounds.MenuOpenAction;
+                _menuAction.OnBindingsChanged += ClientPreferencesStore.SynchronizeMenuKeyConflicts;
+                ClientPreferencesStore.SynchronizeMenuKeyConflicts();
+            }
             UpdateRestoreCharmsButton();
 
             if (_bindingCaptureTarget != ClientBindingTarget.None)
@@ -289,7 +299,15 @@ namespace HKMP.Rounds.Client
 
             if (_visible && !_closing && UnityEngine.Input.GetKeyDown(KeyCode.Escape))
             {
-                Hide();
+                if (_helpVisible)
+                {
+                    ToggleHelp();
+                }
+                else
+                {
+                    Hide();
+                }
+                return;
             }
 
             if (_visible && _sceneDiscoveryPending && Time.unscaledTime >= _nextSceneDiscoveryAt)
@@ -384,7 +402,12 @@ namespace HKMP.Rounds.Client
         {
             if (_visible)
             {
-                EnsureEventSystem();
+                if (!IsUsableEventSystem(_eventSystem) || EventSystem.current != _eventSystem ||
+                    _standaloneInputModule == null || !_standaloneInputModule.isActiveAndEnabled ||
+                    _eventSystem.currentInputModule != _standaloneInputModule)
+                {
+                    EnsureEventSystem();
+                }
                 KeepInputOnWindow();
                 ForceCursorVisible();
 
@@ -948,6 +971,9 @@ namespace HKMP.Rounds.Client
                 RebuildRows();
             }
             UpdateStatusBar();
+            SetButtonCaption(_closeButton, "Close");
+            SetButtonCaption(_helpRefreshButton, "Refresh");
+            SetButtonCaption(_helpCloseButton, "Close");
             if (_helpVisible)
             {
                 PopulateHelpContent();
@@ -971,7 +997,7 @@ namespace HKMP.Rounds.Client
 
             Image backdrop = _helpRoot.AddComponent<Image>();
             backdrop.sprite = WhiteSprite;
-            backdrop.color = new Color(0.035f, 0.035f, 0.045f, 0.985f);
+            backdrop.color = new Color(0.035f, 0.043f, 0.058f, 0.995f);
             backdrop.raycastTarget = true;
 
             _helpTitle = CreateText(_helpRoot.transform, "RoundsHelpTitle", "Round settings help", 18, AccentTextColor);
@@ -979,17 +1005,32 @@ namespace HKMP.Rounds.Client
             SetAnchored(
                 _helpTitle.rectTransform,
                 new Vector2(0f, 1f),
-                new Vector2(0.75f, 1f),
-                new Vector2(146f, -10f),
-                new Vector2(0f, 36f));
+                new Vector2(1f, 1f),
+                new Vector2(16f, -46f),
+                new Vector2(0f, 32f));
             _helpTitle.alignment = TextAnchor.MiddleLeft;
+            _helpTitle.rectTransform.offsetMax = new Vector2(-218f, -46f);
+            _helpTitle.resizeTextForBestFit = true;
+            _helpTitle.resizeTextMinSize = 12;
+            _helpTitle.resizeTextMaxSize = 18;
 
-            Button close = CreateButton(_helpRoot.transform, "RoundsHelpClose", "Close", ToggleHelp, 12);
+            _helpRefreshButton = CreateButton(_helpRoot.transform, "RoundsHelpRefresh", "Refresh", delegate
+            {
+                PopulateHelpContent(true);
+            }, 12);
             SetAnchored(
-                close.GetComponent<RectTransform>(),
+                _helpRefreshButton.GetComponent<RectTransform>(),
                 new Vector2(1f, 1f),
                 new Vector2(1f, 1f),
-                new Vector2(-12f, -10f),
+                new Vector2(-110f, -46f),
+                new Vector2(88f, 32f));
+
+            _helpCloseButton = CreateButton(_helpRoot.transform, "RoundsHelpClose", "Close", ToggleHelp, 12);
+            SetAnchored(
+                _helpCloseButton.GetComponent<RectTransform>(),
+                new Vector2(1f, 1f),
+                new Vector2(1f, 1f),
+                new Vector2(-12f, -46f),
                 new Vector2(92f, 32f));
 
             GameObject viewportObject = CreateUiObject(_helpRoot.transform, "RoundsHelpViewport");
@@ -998,7 +1039,7 @@ namespace HKMP.Rounds.Client
             viewportRect.anchorMax = Vector2.one;
             viewportRect.pivot = new Vector2(0.5f, 0.5f);
             viewportRect.offsetMin = new Vector2(14f, 12f);
-            viewportRect.offsetMax = new Vector2(-14f, -54f);
+            viewportRect.offsetMax = new Vector2(-30f, -88f);
             Image viewportImage = viewportObject.AddComponent<Image>();
             viewportImage.sprite = WhiteSprite;
             viewportImage.color = new Color(0f, 0f, 0f, 0.12f);
@@ -1014,8 +1055,8 @@ namespace HKMP.Rounds.Client
             _helpContentRoot.anchoredPosition = Vector2.zero;
             _helpContentRoot.sizeDelta = Vector2.zero;
             VerticalLayoutGroup layout = contentObject.AddComponent<VerticalLayoutGroup>();
-            layout.padding = new RectOffset(10, 10, 10, 10);
-            layout.spacing = 3f;
+            layout.padding = new RectOffset(18, 18, 16, 20);
+            layout.spacing = 7f;
             layout.childAlignment = TextAnchor.UpperLeft;
             layout.childControlWidth = true;
             layout.childControlHeight = false;
@@ -1031,7 +1072,40 @@ namespace HKMP.Rounds.Client
             _helpScrollRect.horizontal = false;
             _helpScrollRect.vertical = true;
             _helpScrollRect.movementType = ScrollRect.MovementType.Clamped;
-            _helpScrollRect.scrollSensitivity = 32f;
+            _helpScrollRect.scrollSensitivity = 46f;
+
+            GameObject scrollbarObject = CreateUiObject(_helpRoot.transform, "RoundsHelpScrollbar");
+            RectTransform scrollbarRect = scrollbarObject.GetComponent<RectTransform>();
+            scrollbarRect.anchorMin = new Vector2(1f, 0f);
+            scrollbarRect.anchorMax = new Vector2(1f, 1f);
+            scrollbarRect.pivot = new Vector2(1f, 0.5f);
+            scrollbarRect.offsetMin = new Vector2(-24f, 12f);
+            scrollbarRect.offsetMax = new Vector2(-14f, -88f);
+            Image track = scrollbarObject.AddComponent<Image>();
+            track.sprite = WhiteSprite;
+            track.color = new Color(0.08f, 0.10f, 0.14f, 0.9f);
+
+            GameObject handleObject = CreateUiObject(scrollbarObject.transform, "Handle");
+            RectTransform handleRect = handleObject.GetComponent<RectTransform>();
+            handleRect.anchorMin = Vector2.zero;
+            handleRect.anchorMax = Vector2.one;
+            handleRect.offsetMin = new Vector2(1f, 1f);
+            handleRect.offsetMax = new Vector2(-1f, -1f);
+            Image handle = handleObject.AddComponent<Image>();
+            handle.sprite = WhiteSprite;
+            Scrollbar scrollbar = scrollbarObject.AddComponent<Scrollbar>();
+            scrollbar.handleRect = handleRect;
+            scrollbar.targetGraphic = handle;
+            scrollbar.direction = Scrollbar.Direction.BottomToTop;
+            ColorBlock scrollColors = scrollbar.colors;
+            scrollColors.normalColor = new Color(0.59f, 0.64f, 0.72f, 0.9f);
+            scrollColors.highlightedColor = Color.white;
+            scrollColors.selectedColor = Color.white;
+            scrollColors.pressedColor = AccentTextColor;
+            scrollColors.fadeDuration = 0.08f;
+            scrollbar.colors = scrollColors;
+            _helpScrollRect.verticalScrollbar = scrollbar;
+            _helpScrollRect.verticalScrollbarVisibility = ScrollRect.ScrollbarVisibility.AutoHide;
             _helpRoot.SetActive(false);
         }
 
@@ -1045,7 +1119,7 @@ namespace HKMP.Rounds.Client
 
             if (_helpVisible)
             {
-                PopulateHelpContent(true);
+                PopulateHelpContent();
                 if (_russianLanguageButton != null) _russianLanguageButton.transform.SetAsLastSibling();
                 if (_englishLanguageButton != null) _englishLanguageButton.transform.SetAsLastSibling();
                 if (_helpButton != null) _helpButton.transform.SetAsLastSibling();
@@ -1060,7 +1134,7 @@ namespace HKMP.Rounds.Client
                 return;
             }
 
-            SetText(_helpTitle, "Round settings help");
+            SetText(_helpTitle, "Help");
             ClearHelpContent();
 
             if (refreshFromRepository)
@@ -1114,6 +1188,7 @@ namespace HKMP.Rounds.Client
                 Transform child = _helpContentRoot.GetChild(i);
                 if (child != null)
                 {
+                    child.gameObject.SetActive(false);
                     Object.Destroy(child.gameObject);
                 }
             }
@@ -1308,14 +1383,12 @@ namespace HKMP.Rounds.Client
                 }
             }
 
-            // If this README has no section for the active language, keep the full document.
             if (targetHeadingIndex < 0)
             {
                 selected.AddRange(lines);
                 return selected;
             }
 
-            // Keep the shared title and introduction before the first language heading.
             if (firstLanguageHeadingIndex > 0)
             {
                 for (int i = 0; i < firstLanguageHeadingIndex; i++)
@@ -1398,10 +1471,10 @@ namespace HKMP.Rounds.Client
             Text codeText = CreateText(
                 codeRoot.transform,
                 "HelpCodeText",
-                EscapeRichText(code),
-                13,
-                new Color(0.78f, 0.83f, 0.91f, 1f));
-            codeText.text = EscapeRichText(code);
+                code,
+                14,
+                new Color(0.86f, 0.89f, 0.94f, 1f));
+            codeText.text = code;
             codeText.fontStyle = FontStyle.Normal;
             codeText.alignment = TextAnchor.UpperLeft;
             codeText.horizontalOverflow = HorizontalWrapMode.Wrap;
@@ -1469,7 +1542,7 @@ namespace HKMP.Rounds.Client
 
             if (Regex.IsMatch(trimmedLine, @"^(---+|\*\*\*+|___+)\s*$"))
             {
-                AddHelpText("────────────────────────", 13, false);
+                AddHelpDivider();
                 return;
             }
 
@@ -1526,6 +1599,18 @@ namespace HKMP.Rounds.Client
             }
 
             AddHelpText(line, 16, false);
+        }
+
+        private void AddHelpDivider()
+        {
+            GameObject divider = CreateUiObject(_helpContentRoot, "HelpDivider");
+            Image image = divider.AddComponent<Image>();
+            image.sprite = WhiteSprite;
+            image.color = new Color(0.42f, 0.47f, 0.55f, 0.55f);
+            image.raycastTarget = false;
+            LayoutElement element = divider.AddComponent<LayoutElement>();
+            element.minHeight = 1f;
+            element.preferredHeight = 1f;
         }
 
         private void AddHelpImage(string alt, string imageSource)
@@ -1867,10 +1952,11 @@ namespace HKMP.Rounds.Client
                 "HelpText",
                 MarkdownInlineToRichText(value),
                 fontSize,
-                Color.white);
+                bold ? AccentTextColor : new Color(0.91f, 0.93f, 0.96f, 1f));
             text.supportRichText = true;
             text.fontStyle = bold ? FontStyle.Bold : GetBodyFontStyle();
-            text.alignment = TextAnchor.MiddleLeft;
+            text.alignment = TextAnchor.UpperLeft;
+            text.lineSpacing = 1.15f;
             text.horizontalOverflow = HorizontalWrapMode.Wrap;
             text.verticalOverflow = VerticalWrapMode.Overflow;
             text.raycastTarget = !string.IsNullOrWhiteSpace(clickableUrl);
@@ -1911,7 +1997,7 @@ namespace HKMP.Rounds.Client
             result = Regex.Replace(
                 result,
                 @"\[([^\]]+)\]\(([^)\s]+)\)",
-                "<color=#86B7F5>$1</color> ($2)");
+                "<color=#86B7F5>$1</color>");
             return result;
         }
 
@@ -6573,6 +6659,14 @@ namespace HKMP.Rounds.Client
             return child == null ? null : child.GetComponent<Text>();
         }
 
+        private static void SetButtonCaption(Button button, string value)
+        {
+            if (button != null)
+            {
+                SetText(button.GetComponentInChildren<Text>(true), value);
+            }
+        }
+
         private static void SetText(Text text, string value)
         {
             if (text != null)
@@ -6642,6 +6736,7 @@ namespace HKMP.Rounds.Client
             ColorBlock colors = button.colors;
             colors.normalColor = ButtonColor;
             colors.highlightedColor = ButtonHoverColor;
+            colors.selectedColor = ButtonHoverColor;
             colors.pressedColor = new Color(0.08f, 0.08f, 0.1f, 1f);
             colors.disabledColor = new Color(0.08f, 0.08f, 0.08f, 0.55f);
             colors.fadeDuration = 0.08f;
@@ -6655,10 +6750,10 @@ namespace HKMP.Rounds.Client
             rect.offsetMin = new Vector2(8f, 2f);
             rect.offsetMax = new Vector2(-8f, -2f);
             label.alignment = TextAnchor.MiddleCenter;
-            label.horizontalOverflow = HorizontalWrapMode.Overflow;
+            label.horizontalOverflow = HorizontalWrapMode.Wrap;
             label.verticalOverflow = VerticalWrapMode.Truncate;
-            label.resizeTextForBestFit = false;
-            label.resizeTextMinSize = label.fontSize;
+            label.resizeTextForBestFit = true;
+            label.resizeTextMinSize = Mathf.Max(10, label.fontSize - 3);
             label.resizeTextMaxSize = label.fontSize;
             return button;
         }
@@ -6697,6 +6792,8 @@ namespace HKMP.Rounds.Client
 
         private void OnDestroy()
         {
+            if (_menuAction != null)
+                _menuAction.OnBindingsChanged -= ClientPreferencesStore.SynchronizeMenuKeyConflicts;
             _helpImageRequestId++;
             for (int i = 0; i < _helpImageRequests.Count; i++)
             {

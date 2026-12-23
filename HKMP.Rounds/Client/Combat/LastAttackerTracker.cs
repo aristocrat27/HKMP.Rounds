@@ -23,13 +23,10 @@ namespace HKMP.Rounds.Client.Combat
         private const float LastAttackFallbackWindow =
             2.0f;
 
-        private static readonly Dictionary<int, ushort>
-            _attackOwners =
-                new Dictionary<int, ushort>();
-
-        private static readonly Dictionary<int, GameObject>
-            _spawnedAttackObjects =
-                new Dictionary<int, GameObject>();
+        private static ushort? _playingAttacker;
+        private static readonly Dictionary<GameObject, ushort> _attackOwners =
+            new Dictionary<GameObject, ushort>();
+        private static readonly List<GameObject> _expiredAttacks = new List<GameObject>();
 
         private static readonly List<Hook>
             _hkmpHooks =
@@ -64,11 +61,12 @@ namespace HKMP.Rounds.Client.Combat
                 -Mathf.Infinity;
 
             _attackOwners.Clear();
-            _spawnedAttackObjects.Clear();
+            _expiredAttacks.Clear();
 
             On.HeroController.TakeDamage +=
                 OnHeroTakeDamage;
 
+            On.DamageHero.OnEnable += OnDamageHeroEnabled;
             InstallHkmpAttackHooks();
         }
 
@@ -220,7 +218,6 @@ namespace HKMP.Rounds.Client.Combat
 
                 MethodInfo closedHookMethod =
                     genericHookMethod.MakeGenericMethod(
-                        origDelegateType,
                         selfType);
 
                 Delegate hookDelegate =
@@ -246,131 +243,46 @@ namespace HKMP.Rounds.Client.Combat
             }
         }
 
-        private static void OnHkmpPlayGeneric<TOrig, TSelf>(
-            TOrig orig,
+        private static void OnHkmpPlayGeneric<TSelf>(
+            Action<TSelf, GameObject, bool[]> orig,
             TSelf self,
             GameObject playerObject,
             bool[] effectInfo)
-            where TOrig : class
         {
-            HashSet<int> existingDamageHeroes = CaptureDamageHeroIds();
-            ushort attackerId;
-            bool attackerResolved = TryGetPlayerIdFromObject(playerObject, out attackerId);
-
-            if (attackerResolved &&
-                (!PvpModeClientController.IsAttackerAllowed(attackerId) ||
-                 !PhantomMapClientController.IsPlayerInSamePhantomMap(attackerId)))
+            bool resolved = TryGetPlayerIdFromObject(playerObject, out ushort attackerId);
+            if (resolved && !PvpModeClientController.IsAttackerAllowed(attackerId))
             {
                 return;
             }
 
-            if (attackerResolved && RoundClientManager.IsRoundActive)
+            if (resolved && RoundClientManager.IsRoundActive)
             {
                 _lastAttackerId = attackerId;
                 _lastAttackTime = Time.time;
             }
 
-            origDynamic(orig, self, playerObject, effectInfo);
-
-            if (attackerResolved)
+            ushort? previous = _playingAttacker;
+            _playingAttacker = resolved ? attackerId : (ushort?)null;
+            try
             {
-                RegisterNewDamageHeroes(existingDamageHeroes, attackerId, typeof(TSelf).Name);
+                orig(self, playerObject, effectInfo);
+            }
+            finally
+            {
+                _playingAttacker = previous;
             }
         }
 
-        private static void origDynamic<TOrig, TSelf>(
-            TOrig orig,
-            TSelf self,
-            GameObject playerObject,
-            bool[] effectInfo)
-            where TOrig : class
+        private static void OnDamageHeroEnabled(On.DamageHero.orig_OnEnable orig, DamageHero self)
         {
-            Delegate delegateValue =
-                orig as Delegate;
-
-            if (delegateValue == null)
+            orig(self);
+            if (_playingAttacker.HasValue)
             {
-                throw new InvalidOperationException(
-                    "[HKMP.Rounds] HKMP original delegate is null.");
+                _attackOwners[self.gameObject] = _playingAttacker.Value;
             }
-
-            delegateValue.DynamicInvoke(
-                self,
-                playerObject,
-                effectInfo);
-        }
-
-        private static HashSet<int> CaptureDamageHeroIds()
-        {
-            HashSet<int> result =
-                new HashSet<int>();
-
-            DamageHero[] damageHeroes =
-                UnityEngine.Object.FindObjectsOfType<DamageHero>();
-
-            if (damageHeroes == null)
+            else if (_attackOwners.Count != 0)
             {
-                return result;
-            }
-
-            for (
-                int i = 0;
-                i < damageHeroes.Length;
-                i++)
-            {
-                DamageHero damageHero =
-                    damageHeroes[i];
-
-                if (damageHero == null ||
-                    damageHero.gameObject == null)
-                {
-                    continue;
-                }
-
-                result.Add(
-                    damageHero.gameObject.GetInstanceID());
-            }
-
-            return result;
-        }
-
-        private static void RegisterNewDamageHeroes(
-            HashSet<int> existingDamageHeroes,
-            ushort attackerId,
-            string attackType)
-        {
-            DamageHero[] damageHeroes =
-                UnityEngine.Object.FindObjectsOfType<DamageHero>();
-
-            if (damageHeroes == null)
-            {
-                return;
-            }
-
-            for (
-                int i = 0;
-                i < damageHeroes.Length;
-                i++)
-            {
-                DamageHero damageHero =
-                    damageHeroes[i];
-
-                if (damageHero == null ||
-                    damageHero.gameObject == null)
-                {
-                    continue;
-                }
-
-                int instanceId =
-                    damageHero.gameObject.GetInstanceID();
-
-                if (existingDamageHeroes.Contains(instanceId))
-                {
-                    continue;
-                }
-
-                _attackOwners[instanceId] = attackerId;
-                _spawnedAttackObjects[instanceId] = damageHero.gameObject;
+                _attackOwners.Remove(self.gameObject);
             }
         }
 
@@ -405,11 +317,6 @@ namespace HKMP.Rounds.Client.Combat
                 TryGetRecentAttacker(out attackerId))
             {
                 attackerFound = true;
-            }
-
-            if (attackerFound && !PvpModeClientController.IsAttackerAllowed(attackerId))
-            {
-                return;
             }
 
             orig(
@@ -453,29 +360,13 @@ namespace HKMP.Rounds.Client.Combat
                 return false;
             }
 
-            int instanceId =
-                source.GetInstanceID();
-
-            ushort registeredId;
-
-            if (_attackOwners.TryGetValue(
-                instanceId,
-                out registeredId))
-            {
-                attackerId =
-                    registeredId;
-
-                return true;
-            }
-
             Transform current =
                 source.transform;
 
             while (current != null)
             {
-                if (_attackOwners.TryGetValue(current.gameObject.GetInstanceID(), out registeredId))
+                if (_attackOwners.TryGetValue(current.gameObject, out attackerId))
                 {
-                    attackerId = registeredId;
                     return true;
                 }
 
@@ -618,48 +509,41 @@ namespace HKMP.Rounds.Client.Combat
         }
 
 
-        public static void FilterSpawnedAttacks()
+        public static void FilterSpawnedAttacks(bool inMantis)
         {
-            string sceneName = PhantomMapClientController.GetCurrentLogicalScene();
-            if ((!string.Equals(sceneName, "Fungus2_15", StringComparison.OrdinalIgnoreCase) &&
-                 !string.Equals(sceneName, "Fungus2_31", StringComparison.OrdinalIgnoreCase)) ||
-                _spawnedAttackObjects.Count == 0)
+            if (_attackOwners.Count == 0)
             {
                 return;
             }
 
-            List<int> remove = new List<int>();
-            foreach (KeyValuePair<int, GameObject> pair in _spawnedAttackObjects)
+            foreach (KeyValuePair<GameObject, ushort> pair in _attackOwners)
             {
-                GameObject attackObject = pair.Value;
-                ushort ownerId;
-                if (attackObject == null || !_attackOwners.TryGetValue(pair.Key, out ownerId))
+                if (pair.Key == null || !pair.Key.activeInHierarchy ||
+                    (inMantis && !PhantomMapClientController.MatchesMantisInstance(pair.Value)))
                 {
-                    remove.Add(pair.Key);
+                    _expiredAttacks.Add(pair.Key);
+                }
+            }
+
+            for (int i = 0; i < _expiredAttacks.Count; i++)
+            {
+                GameObject attack = _expiredAttacks[i];
+                _attackOwners.Remove(attack);
+                if (attack == null || !attack.activeInHierarchy)
+                {
                     continue;
                 }
 
-                if (!PvpModeClientController.IsAttackerAllowed(ownerId) ||
-                    !PhantomMapClientController.IsPlayerInSamePhantomMap(ownerId))
+                foreach (ParticleSystem particle in attack.GetComponentsInChildren<ParticleSystem>(true))
                 {
-                    ParticleSystem[] particles = attackObject.GetComponentsInChildren<ParticleSystem>(true);
-                    for (int p = 0; p < particles.Length; p++)
+                    if (particle != null)
                     {
-                        if (particles[p] != null)
-                        {
-                            particles[p].Stop(true, ParticleSystemStopBehavior.StopEmittingAndClear);
-                        }
+                        particle.Stop(true, ParticleSystemStopBehavior.StopEmittingAndClear);
                     }
-                    attackObject.SetActive(false);
-                    remove.Add(pair.Key);
-                    _attackOwners.Remove(pair.Key);
                 }
+                attack.SetActive(false);
             }
-
-            for (int i = 0; i < remove.Count; i++)
-            {
-                _spawnedAttackObjects.Remove(remove[i]);
-            }
+            _expiredAttacks.Clear();
         }
 
         public static void Clear()
@@ -667,7 +551,7 @@ namespace HKMP.Rounds.Client.Combat
             _lastAttackerId = null;
             _lastAttackTime = -Mathf.Infinity;
             _attackOwners.Clear();
-            _spawnedAttackObjects.Clear();
+            _expiredAttacks.Clear();
         }
     }
 }
