@@ -10,8 +10,7 @@ namespace HKMP.Rounds.Client
         private const float HeartbeatInterval = 1f;
         private static bool _readyReleaseRequired;
         private static bool _waitingForRoundEnd;
-        private static bool _observedAliveBench;
-        private static bool _observedReturnToBenchPending;
+        private static bool _observedBenchReturn;
 
         private INetClient _netClient;
         private ClientNetManager _network;
@@ -30,24 +29,20 @@ namespace HKMP.Rounds.Client
         {
             _readyReleaseRequired = true;
             _waitingForRoundEnd = true;
-            _observedAliveBench = false;
-            _observedReturnToBenchPending = false;
+            _observedBenchReturn = false;
         }
 
         public static void NotifyRoundEnded()
         {
             _readyReleaseRequired = true;
             _waitingForRoundEnd = false;
-            _observedAliveBench = false;
-            _observedReturnToBenchPending = false;
         }
 
         public static void ResetReadyGate()
         {
             _readyReleaseRequired = false;
             _waitingForRoundEnd = false;
-            _observedAliveBench = false;
-            _observedReturnToBenchPending = false;
+            _observedBenchReturn = false;
         }
 
         public void Initialize(INetClient netClient, ClientNetManager network)
@@ -69,8 +64,7 @@ namespace HKMP.Rounds.Client
 
             _readyReleaseRequired = true;
             _waitingForRoundEnd = RoundClientManager.IsRoundActive;
-            _observedAliveBench = false;
-            _observedReturnToBenchPending = false;
+            _observedBenchReturn = false;
             bool atBench = PlayerData.instance != null && PlayerData.instance.atBench;
             _lastAtBench = atBench;
             _lastReturnToBenchPending = RoundPreparation.IsReturnToBenchPending;
@@ -107,28 +101,7 @@ namespace HKMP.Rounds.Client
             bool atBench = playerData.atBench;
             bool returnToBenchPending = RoundPreparation.IsReturnToBenchPending;
 
-            if (!_waitingForRoundEnd && _readyReleaseRequired)
-            {
-                if (returnToBenchPending)
-                {
-                    _observedReturnToBenchPending = true;
-                }
-                else if (heroAlive && _observedReturnToBenchPending && !atBench)
-                {
-                    _readyReleaseRequired = false;
-                    _observedAliveBench = false;
-                    _observedReturnToBenchPending = false;
-                }
-                else if (heroAlive && atBench)
-                {
-                    _observedAliveBench = true;
-                }
-                else if (heroAlive && _observedAliveBench && !atBench)
-                {
-                    _readyReleaseRequired = false;
-                    _observedAliveBench = false;
-                }
-            }
+            ObserveBenchState(atBench, returnToBenchPending, heroAlive);
 
             bool stateChanged = !_hasReported ||
                                 atBench != _lastAtBench ||
@@ -146,6 +119,23 @@ namespace HKMP.Rounds.Client
             _hasReported = true;
             _nextHeartbeatAt = Time.unscaledTime + HeartbeatInterval;
             _network.SendBenchState(atBench, returnToBenchPending, heroAlive, false);
+        }
+
+        private static void ObserveBenchState(bool atBench, bool returnToBenchPending, bool heroAlive)
+        {
+            if (!_readyReleaseRequired)
+            {
+                return;
+            }
+
+            if (returnToBenchPending || (!_waitingForRoundEnd && heroAlive && atBench))
+            {
+                _observedBenchReturn = true;
+            }
+            else if (!_waitingForRoundEnd && heroAlive && !atBench && _observedBenchReturn)
+            {
+                ResetReadyGate();
+            }
         }
 
         private void OnDestroy()

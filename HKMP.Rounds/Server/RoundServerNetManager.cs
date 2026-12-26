@@ -187,11 +187,14 @@ namespace HKMP.Rounds.Server
                     {
                         int requestedMapId = packet.PhantomMapId;
                         int currentMapId = GetPlayerPhantomMapId(playerId);
-                        int targetMapId = requestedMapId > 0
-                            ? requestedMapId
-                            : requestedMapId == MapTravelRequestPacket.ExplicitNormalMapId
-                                ? 0
-                                : currentMapId;
+                        bool lockedReturn = IsLockedBenchReturn(player);
+                        int targetMapId = requestedMapId == MapTravelRequestPacket.ExplicitNormalMapId
+                            ? 0
+                            : requestedMapId > 0 ? requestedMapId : currentMapId;
+                        if (lockedReturn)
+                        {
+                            targetMapId = _settings.SharedBenchPhantomMapId;
+                        }
 
                         if (targetMapId > 0 && !_settings.ContainsPhantomMantis(targetMapId))
                         {
@@ -205,7 +208,7 @@ namespace HKMP.Rounds.Server
                             string targetRoomKey = targetMapId > 0
                                 ? "Hkmp.Rounds_Mantis_" + targetMapId.ToString(CultureInfo.InvariantCulture)
                                 : serverScene;
-                            if (IsMapTravelBlocked(player, targetRoomKey, false))
+                            if (!lockedReturn && IsMapTravelBlocked(player, targetRoomKey, false))
                             {
                                 SendMapTravelState(playerId, packet.MapPage,
                                     "A room with an active round cannot be entered or left.", packet.IncludeFullCatalog);
@@ -286,6 +289,11 @@ namespace HKMP.Rounds.Server
                         SendMapTravelState(playerId, packet.MapPage,
                             "That phantom Mantis map could not be deleted.");
                         return;
+                    }
+
+                    if (_lastHostSatBench?.PhantomMapId == packet.PhantomMapId)
+                    {
+                        _lastHostSatBench = null;
                     }
 
                     BroadcastBenchSettings(string.Empty, true);
@@ -1064,7 +1072,9 @@ namespace HKMP.Rounds.Server
 
         private bool IsAuthoritativeCatalogLocation(IServerPlayer player, BenchLocation location)
         {
-            return location != null && location.IsValid;
+            return location != null && location.IsValid &&
+                   (location.PhantomMapId == 0 ||
+                    (IsMantisScene(location.SceneName) && _settings.ContainsPhantomMantis(location.PhantomMapId)));
         }
 
         private void HandleHostSatAtBench(IServerPlayer player, BenchSettingsRequestPacket packet)
@@ -1268,24 +1278,51 @@ namespace HKMP.Rounds.Server
             return false;
         }
 
-        private void SetPlayerPhantomMap(ushort playerId, int phantomMapId)
+        private bool IsLockedBenchReturn(IServerPlayer player)
         {
-            bool changed;
+            if (!_settings.SharedBenchLocked || !IsMantisScene(player.CurrentScene) ||
+                !string.Equals(player.CurrentScene, _settings.SharedBenchScene, StringComparison.OrdinalIgnoreCase))
+            {
+                return false;
+            }
+
+            int mapId = _settings.SharedBenchPhantomMapId;
+            string roomKey = mapId > 0
+                ? "Hkmp.Rounds_Mantis_" + mapId.ToString(CultureInfo.InvariantCulture)
+                : player.CurrentScene;
+            return (mapId == 0 || _settings.ContainsPhantomMantis(mapId)) &&
+                   _roundManager.IsReturningToRoundBench(player, roomKey);
+        }
+
+        internal void NotifyPlayerEnteredScene(IServerPlayer player)
+        {
+            if (IsLockedBenchReturn(player))
+            {
+                UpdatePlayerPhantomMap(player.Id, _settings.SharedBenchPhantomMapId);
+            }
+
+            _roundManager.OnPlayerEnterScene(player);
+            BroadcastMapTravelState(string.Empty);
+        }
+
+        private bool UpdatePlayerPhantomMap(ushort playerId, int phantomMapId)
+        {
             lock (_playerPhantomMapSync)
             {
                 if (phantomMapId <= 0)
                 {
-                    changed = _playerPhantomMapIds.Remove(playerId);
+                    return _playerPhantomMapIds.Remove(playerId);
                 }
-                else
-                {
-                    int current;
-                    changed = !_playerPhantomMapIds.TryGetValue(playerId, out current) || current != phantomMapId;
-                    _playerPhantomMapIds[playerId] = phantomMapId;
-                }
-            }
 
-            if (!changed)
+                bool changed = !_playerPhantomMapIds.TryGetValue(playerId, out int current) || current != phantomMapId;
+                _playerPhantomMapIds[playerId] = phantomMapId;
+                return changed;
+            }
+        }
+
+        private void SetPlayerPhantomMap(ushort playerId, int phantomMapId)
+        {
+            if (!UpdatePlayerPhantomMap(playerId, phantomMapId))
             {
                 return;
             }
@@ -1672,20 +1709,19 @@ namespace HKMP.Rounds.Server
             _roundParticipants[roundId] = new HashSet<ushort>(participantIds);
         }
 
+        internal void RemoveRoundParticipant(uint roundId, ushort playerId)
+        {
+            if (_roundParticipants.TryGetValue(roundId, out HashSet<ushort> recipients))
+            {
+                recipients.Remove(playerId);
+            }
+        }
+
         public void BroadcastPlayerDeath(ushort playerId)
         {
             uint roundId = _roundManager.CurrentRoundId;
             PlayerDeathPacket packet = new PlayerDeathPacket(roundId, playerId);
-            HashSet<ushort> recipients;
-            if (_settings.IndependentRoundsPerRoom &&
-                _roundParticipants.TryGetValue(roundId, out recipients) &&
-                recipients.Count > 0)
-            {
-                _netSender.SendSingleData(RoundsClientPacketId.PlayerDeath, packet, recipients.ToArray());
-                return;
-            }
-
-            _netSender.BroadcastSingleData(RoundsClientPacketId.PlayerDeath, packet);
+            SendRoundPacket(roundId, RoundsClientPacketId.PlayerDeath, packet);
         }
 
         public void SendDeathResolution(
@@ -1719,19 +1755,20 @@ namespace HKMP.Rounds.Server
 
         private void SendRoundEnd(uint roundId, RoundEndPacket packet)
         {
-            HashSet<ushort> recipients;
-            if (_settings.IndependentRoundsPerRoom &&
-                _roundParticipants.TryGetValue(roundId, out recipients) &&
-                recipients.Count > 0)
-            {
-                _netSender.SendSingleData(RoundsClientPacketId.RoundEnd, packet, recipients.ToArray());
-            }
-            else
-            {
-                _netSender.BroadcastSingleData(RoundsClientPacketId.RoundEnd, packet);
-            }
-
+            SendRoundPacket(roundId, RoundsClientPacketId.RoundEnd, packet);
             _roundParticipants.Remove(roundId);
+        }
+
+        private void SendRoundPacket(uint roundId, RoundsClientPacketId packetId, IPacketData packet)
+        {
+            if (!_settings.IndependentRoundsPerRoom)
+            {
+                _netSender.BroadcastSingleData(packetId, packet);
+            }
+            else if (_roundParticipants.TryGetValue(roundId, out HashSet<ushort> recipients) && recipients.Count > 0)
+            {
+                _netSender.SendSingleData(packetId, packet, recipients.ToArray());
+            }
         }
     }
 }

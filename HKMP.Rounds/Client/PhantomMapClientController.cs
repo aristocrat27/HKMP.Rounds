@@ -315,6 +315,29 @@ namespace HKMP.Rounds.Client
             RoundRoomExitBlocker.SetPhantomRoomLocked(false);
         }
 
+        internal static bool ConfirmBenchInstance(BenchLocation target)
+        {
+            if (!MantisVillageScenes.Contains(target.SceneName))
+            {
+                return true;
+            }
+
+            if (!string.Equals(SafeCurrentScene(), target.SceneName, StringComparison.OrdinalIgnoreCase))
+            {
+                return false;
+            }
+
+            PhantomMapClientController controller = _instance;
+            if (controller == null)
+            {
+                return target.PhantomMapId == 0;
+            }
+
+            controller.ApplyForcedMapForScene(target.SceneName);
+            return controller._activePhantomMapId == target.PhantomMapId ||
+                   controller.ChangeCurrentInstance(target.PhantomMapId, false);
+        }
+
         public static void NotifyBenchWarpCompleted()
         {
             PhantomMapClientController controller = _instance;
@@ -584,8 +607,6 @@ namespace HKMP.Rounds.Client
                 if (_activePhantomMapId > 0 && _forcedNextMapId == 0)
                     MantisVillageProgressController.RestoreOriginalProgress();
                 _activePhantomMapId = _forcedNextMapId;
-                _hasForcedNextMapId = false;
-                _forcedNextScene = string.Empty;
                 return targetScene;
             }
             if (_pendingPhantomDeathBenchWarpId > 0 &&

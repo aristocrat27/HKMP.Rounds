@@ -95,8 +95,7 @@ namespace HKMP.Rounds.Server
                 return;
             }
 
-            _roundManager.OnPlayerEnterScene(player);
-            _network.BroadcastMapTravelState(string.Empty);
+            _network.NotifyPlayerEnteredScene(player);
         }
 
         private void OnPlayerDisconnect(IServerPlayer player)

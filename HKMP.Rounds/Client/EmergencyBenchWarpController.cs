@@ -345,6 +345,12 @@ namespace HKMP.Rounds.Client
                     yield break;
                 }
 
+                if (!PhantomMapClientController.ConfirmBenchInstance(target))
+                {
+                    Modding.Logger.LogError("[HKMP.Rounds] Could not enter the selected bench instance: " + target.DisplayName);
+                    yield break;
+                }
+
                 float markerDeadline = Time.realtimeSinceStartup + MarkerLookupTimeout;
                 Vector3 markerPosition = Vector3.zero;
                 bool markerFound = false;

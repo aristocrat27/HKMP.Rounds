@@ -29,7 +29,7 @@ namespace HKMP.Rounds.Client
         private static bool _returnToBenchPending;
         private static bool _localDeathStarted;
         private static bool _localDeathCompleted;
-        private static bool _nativeDeathRespawnStarted;
+        private static BenchLocation _nativeDeathRespawnTarget;
         private static bool _mantisWallWasBroken;
         private static bool _forceCapturedBenchRespawnType;
         private static bool _giveLifebloodMasks;
@@ -192,7 +192,7 @@ namespace HKMP.Rounds.Client
             _returnToBenchPending = false;
             _localDeathStarted = false;
             _localDeathCompleted = false;
-            _nativeDeathRespawnStarted = false;
+            _nativeDeathRespawnTarget = null;
             _mantisWallWasBroken = false;
             _forceCapturedBenchRespawnType = false;
             _giveLifebloodMasks = giveLifebloodMasks;
@@ -321,7 +321,7 @@ namespace HKMP.Rounds.Client
             _returnToBenchPending = false;
             _localDeathStarted = false;
             _localDeathCompleted = false;
-            _nativeDeathRespawnStarted = false;
+            _nativeDeathRespawnTarget = null;
             _mantisWallWasBroken = false;
             _forceCapturedBenchRespawnType = false;
             _giveLifebloodMasks = false;
@@ -350,7 +350,6 @@ namespace HKMP.Rounds.Client
             }
 
             _localDeathStarted = true;
-            _nativeDeathRespawnStarted = true;
             using (RoundRoomExitBlocker.AcquireProgrammaticTransition())
             {
                 BenchLocation target = ResolveRoundEndBench(out _, out string message);
@@ -359,6 +358,7 @@ namespace HKMP.Rounds.Client
                 {
                     if (PhantomMapClientController.PrepareForBenchWarp(target))
                     {
+                        _nativeDeathRespawnTarget = target;
                         PhantomMapClientController.ClearPendingPhantomDeathReturn();
                     }
                     else
@@ -888,8 +888,10 @@ namespace HKMP.Rounds.Client
                 yield break;
             }
 
-            if (_nativeDeathRespawnStarted)
+            if (_nativeDeathRespawnTarget != null &&
+                PhantomMapClientController.ConfirmBenchInstance(_nativeDeathRespawnTarget))
             {
+                PhantomMapClientController.NotifyBenchWarpCompleted();
                 FinishRoundEndBenchReturn();
                 yield break;
             }
@@ -922,12 +924,7 @@ namespace HKMP.Rounds.Client
                 }
 
                 BenchLocation currentTarget = targets[i];
-                bool keepPhantomInstance = PhantomMapClientController.ShouldKeepActivePhantomInstanceForBench(currentTarget);
-                if (!keepPhantomInstance)
-                {
-                    PhantomMapClientController.ClearPendingPhantomDeathReturn();
-                    PhantomMapClientController.ReturnToNormalMantisInstance();
-                }
+                PhantomMapClientController.ClearPendingPhantomDeathReturn();
 
                 string message;
                 if (!EmergencyBenchWarpController.TryWarpToBench(currentTarget, true, out message))
@@ -1032,7 +1029,7 @@ namespace HKMP.Rounds.Client
             _returnToBenchPending = false;
             _localDeathStarted = false;
             _localDeathCompleted = false;
-            _nativeDeathRespawnStarted = false;
+            _nativeDeathRespawnTarget = null;
             _forceCapturedBenchRespawnType = false;
             PhantomMapClientController.ClearPendingPhantomDeathReturn();
             _returnToBenchCoroutine = null;

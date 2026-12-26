@@ -164,8 +164,9 @@ namespace HKMP.Rounds.Server
         private sealed class PostRoundReadyGate
         {
             public bool ReturnPendingObserved;
-            public bool BenchObserved;
             public bool AliveAtBenchObserved;
+            public bool Released;
+            public bool RoundReturn;
         }
 
         private enum RoundEndKind
@@ -641,7 +642,7 @@ namespace HKMP.Rounds.Server
             }
         }
 
-        private List<IServerPlayer> GetPlayersInCurrentContext()
+        private List<IServerPlayer> GetPlayersInCurrentContext(bool includeParticipants = false)
         {
             IReadOnlyCollection<IServerPlayer> players = _serverApi.ServerManager.Players;
             if (players == null)
@@ -660,10 +661,8 @@ namespace HKMP.Rounds.Server
             }
 
             return players.Where(player => player != null &&
-                string.Equals(
-                    GetEffectiveRoomKey(player),
-                    CurrentContext.SceneName,
-                    StringComparison.OrdinalIgnoreCase)).ToList();
+                ((includeParticipants && _participants.Contains(player.Id)) ||
+                 IsPlayerInCurrentContext(player))).ToList();
         }
 
         private bool IsPlayerInCurrentContext(IServerPlayer player)
@@ -703,7 +702,7 @@ namespace HKMP.Rounds.Server
                 return;
             }
 
-            foreach (IServerPlayer player in GetPlayersInCurrentContext())
+            foreach (IServerPlayer player in GetPlayersInCurrentContext(includeParticipants: true))
             {
                 foreach (string line in messages)
                 {
@@ -1007,8 +1006,11 @@ namespace HKMP.Rounds.Server
 
         private void OnPlayerDisconnectInCurrentContext(ushort playerId)
         {
+            _network?.RemoveRoundParticipant(_currentRoundId, playerId);
             _readyPlayers.Remove(playerId);
             _readyOrder.Remove(playerId);
+            _roundParticipantNames.Remove(playerId);
+            CurrentContext.ParticipantScenes.Remove(playerId);
 
             if (_waitingForPreparation)
             {
@@ -1019,8 +1021,6 @@ namespace HKMP.Rounds.Server
 
                 _preparedPlayers.Remove(playerId);
                 _participantTeams.Remove(playerId);
-                _roundParticipantNames.Remove(playerId);
-                CurrentContext.ParticipantScenes.Remove(playerId);
 
                 if (_participants.Count < 2)
                 {
@@ -1037,29 +1037,16 @@ namespace HKMP.Rounds.Server
                 return;
             }
 
-            if (!_alivePlayers.Contains(playerId))
-            {
-                _oneShotMana.RemovePlayer(playerId);
-                _participants.Remove(playerId);
-                _preparedPlayers.Remove(playerId);
-                _participantTeams.Remove(playerId);
-                _roundParticipantNames.Remove(playerId);
-                CurrentContext.ParticipantScenes.Remove(playerId);
-                return;
-            }
-
-            if (_settings.PvpMode == PvpMode.OneShot)
-            {
-                int mana = _oneShotMana.MarkDead(playerId);
-                _network?.SendManaUpdate(playerId, _currentRoundId, mana);
-            }
+            _oneShotMana.RemovePlayer(playerId);
+            _participants.Remove(playerId);
+            _preparedPlayers.Remove(playerId);
+            _participantTeams.Remove(playerId);
 
             if (!_alivePlayers.Remove(playerId))
             {
                 return;
             }
 
-            _oneShotMana.RemovePlayer(playerId);
             _playerHealth.Remove(playerId);
             CheckRoundEnd();
         }
@@ -1447,9 +1434,12 @@ namespace HKMP.Rounds.Server
             {
                 ushort playerId = disconnectedPlayers[i];
 
+                _network?.RemoveRoundParticipant(_currentRoundId, playerId);
                 _participants.Remove(playerId);
                 _preparedPlayers.Remove(playerId);
                 _participantTeams.Remove(playerId);
+                _roundParticipantNames.Remove(playerId);
+                CurrentContext.ParticipantScenes.Remove(playerId);
             }
 
             if (_participants.Count < 2)
@@ -1656,6 +1646,11 @@ namespace HKMP.Rounds.Server
             }
 
             _playerHealth.Remove(playerId);
+            if (_roundParticipantNames.TryGetValue(playerId, out string username) && !string.IsNullOrWhiteSpace(username))
+            {
+                GetOrCreateReadyGate(username.Trim()).RoundReturn = true;
+            }
+
             _network?.BroadcastPlayerDeath(playerId);
 
             ushort winnerId;
@@ -2402,7 +2397,15 @@ namespace HKMP.Rounds.Server
                 string username = participant.Value;
                 if (!string.IsNullOrWhiteSpace(username))
                 {
-                    _postRoundReadyGates[username.Trim()] = new PostRoundReadyGate();
+                    string key = username.Trim();
+                    if (_alivePlayers.Contains(participant.Key))
+                    {
+                        _postRoundReadyGates[key] = new PostRoundReadyGate { RoundReturn = true };
+                    }
+                    else if (_postRoundReadyGates.TryGetValue(key, out PostRoundReadyGate gate) && gate.Released)
+                    {
+                        _postRoundReadyGates.Remove(key);
+                    }
                 }
             }
 
@@ -2439,6 +2442,17 @@ namespace HKMP.Rounds.Server
             ResetMatchScores();
         }
 
+        private PostRoundReadyGate GetOrCreateReadyGate(string username)
+        {
+            if (!_postRoundReadyGates.TryGetValue(username, out PostRoundReadyGate gate))
+            {
+                gate = new PostRoundReadyGate();
+                _postRoundReadyGates[username] = gate;
+            }
+
+            return gate;
+        }
+
         public void OnPlayerBenchStateChanged(
             ushort playerId,
             string username,
@@ -2462,15 +2476,10 @@ namespace HKMP.Rounds.Server
                     context = context ?? FindContextContainingPlayer(playerId) ?? ResolveContextForPlayer(playerId);
                     using (new ContextScope(this, context))
                     {
-                        PostRoundReadyGate gate;
-                        if (!_postRoundReadyGates.TryGetValue(normalizedUsername, out gate) || gate == null)
-                        {
-                            gate = new PostRoundReadyGate();
-                            _postRoundReadyGates[normalizedUsername] = gate;
-                        }
+                        PostRoundReadyGate gate = GetOrCreateReadyGate(normalizedUsername);
                         gate.ReturnPendingObserved = false;
-                        gate.BenchObserved = false;
                         gate.AliveAtBenchObserved = false;
+                        gate.Released = false;
                         _network?.BroadcastRoundSettingsState(string.Empty);
                     }
                     return;
@@ -2483,6 +2492,7 @@ namespace HKMP.Rounds.Server
                         using (new ContextScope(this, context))
                         {
                             OnPlayerBenchStateChangedInCurrentContext(
+                                playerId,
                                 normalizedUsername,
                                 atBench,
                                 returnToBenchPending,
@@ -2495,6 +2505,7 @@ namespace HKMP.Rounds.Server
         }
 
         private void OnPlayerBenchStateChangedInCurrentContext(
+            ushort playerId,
             string username,
             bool atBench,
             bool returnToBenchPending,
@@ -2512,6 +2523,7 @@ namespace HKMP.Rounds.Server
                 return;
             }
 
+            gate.Released = false;
             if (returnToBenchPending)
             {
                 gate.ReturnPendingObserved = true;
@@ -2520,22 +2532,51 @@ namespace HKMP.Rounds.Server
 
             if (!heroAlive)
             {
-                gate.BenchObserved = false;
                 gate.AliveAtBenchObserved = false;
                 return;
             }
 
             if (atBench)
             {
-                gate.BenchObserved = true;
                 gate.AliveAtBenchObserved = true;
                 return;
             }
 
-            if ((gate.BenchObserved && gate.AliveAtBenchObserved) || gate.ReturnPendingObserved)
+            if (gate.AliveAtBenchObserved || gate.ReturnPendingObserved)
             {
+                if (_roundActive && _participants.Contains(playerId))
+                {
+                    gate.Released = true;
+                    return;
+                }
+
                 _postRoundReadyGates.Remove(key);
                 _network?.BroadcastRoundSettingsState(string.Empty);
+            }
+        }
+
+        internal bool IsReturningToRoundBench(IServerPlayer player, string targetRoomKey)
+        {
+            lock (_syncRoot)
+            {
+                if (GetAllContexts().Any(context => context.AlivePlayers.Contains(player.Id) ||
+                    (context.WaitingForPreparation && context.Participants.Contains(player.Id))))
+                {
+                    return false;
+                }
+
+                if (_settings.IndependentRoundsPerRoom &&
+                    _sceneContexts.TryGetValue(targetRoomKey, out RoundContext destination) &&
+                    (destination.WaitingForPreparation ||
+                     (destination.RoundActive && !destination.Participants.Contains(player.Id))))
+                {
+                    return false;
+                }
+
+                string name = (player.Username ?? string.Empty).Trim();
+                return GetAllContexts().Any(context =>
+                    context.PostRoundReadyGates.TryGetValue(name, out PostRoundReadyGate gate) &&
+                    gate.RoundReturn && !gate.Released);
             }
         }
 
